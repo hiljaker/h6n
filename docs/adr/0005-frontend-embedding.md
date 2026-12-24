@@ -9,7 +9,7 @@
 
 h6n ships a dashboard for schedules, escalation policies, services, channels, incidents, postmortems, members, tokens, and config, plus an acknowledge page for phones. The operator installs one binary and one database. A Node.js runtime in production would double the runtime surface and break the single-binary model.
 
-The web source lives in `web/` (Next.js 16.5.3, React 19.3.1, TanStack Query 5, pnpm). The acknowledge page is deliberately separate: it is rendered by Go, not by Next.js.
+The web source lives in `web/`: Next.js 16.5.3 static export, React 19.3.1, strict TypeScript 5.9.3, TanStack Query 5.108.9, ESLint 10, and pnpm, with plain CSS and inline SVG icons. It uses no external fonts or CDNs and no form, schema, or UI component libraries (no Zod, React Hook Form, MUI, or Tailwind). The acknowledge page is deliberately separate: it is rendered by Go, not by Next.js.
 
 ## Decision
 
@@ -50,7 +50,7 @@ Routes are matched in this order (`internal/api/server.go`):
 
 ### The two frontends
 
-**Dashboard (`web/`).** One client-rendered route `/` with tab state: Overview, Incidents, On-call, Escalation, Services, Channels, Settings. It talks to relative `/api/v1/...` URLs with the HttpOnly session cookie; it never stores tokens in web storage. `401` responses redirect to the sign-in screen. Role checks hide or disable controls (`canManage`, `canRespond`) for usability only; the API enforces access. There are no per-incident URLs or deep links in v0.1.
+**Dashboard (`web/`).** One client-rendered route `/` with React-state tab navigation (no hash history or deep links): Overview, Incidents, On-call, Escalation, Services, Channels, Settings. Forms are React controlled components with plain CSS and inline SVG icons. It talks to relative `/api/v1/...` URLs with the HttpOnly session cookie; it never stores tokens in web storage. `401` responses redirect to the sign-in screen. Role checks hide or disable controls (`canManage`, `canRespond`) for usability only; the API enforces access. There is no polling or auto-refresh; data changes on user action or after mutations. The incident list is a single page of up to 100 items (the API allows up to 200). There are no per-incident URLs or deep links in v0.1.
 
 **Acknowledge page (`internal/api/public.go`).** `GET /ack/{token}` renders a self-contained HTML page with inline CSS and no JavaScript: viewport meta, `noindex, nofollow`, workspace name, summary, severity, status, service, and timestamps. When the token is valid and the incident is not resolved it shows a form posting to `POST /ack/{token}` with `action=ack` (only for `open` incidents) or `action=resolve`; buttons are at least 52px tall and the layout is mobile-first. On success the handler redirects `303` to `/ack/{token}?done=1`. Unknown tokens render a `404` "Link not found" page; expired or revoked tokens render `410` with an explanatory notice; resolved incidents show that no action is needed. The page calls no other origin and requires no session.
 
@@ -80,8 +80,8 @@ Routes are matched in this order (`internal/api/server.go`):
 - `script-src 'unsafe-inline'` weakens CSP; XSS prevention depends on React escaping and code review (UX-04).
 - Without `make web-build` (or the Docker/CI web stage) the binary has no dashboard; only `.gitkeep` is committed.
 - A web change requires rebuilding the binary.
-- The dashboard is a single route with no deep links; an incident cannot be linked directly.
-- No Playwright/axe suite exists yet; browser verification is manual (smoke test 2026-12-25).
+- The dashboard is a single route with no deep links or hash history; an incident cannot be linked directly. It does not poll or auto-refresh, and the incident list is a single page of up to 100 items.
+- No committed Playwright/axe suite or CI browser job exists (H6N-26). The frontend was verified with a temporary Playwright harness against a mock API (kept outside the repository, not committed): all CRUD flows, owner/responder/viewer role checks, and a 360px mobile layout passed, and axe-core (WCAG 2.0/2.1/2.2 A + AA) reported 0 violations across login, all views, incident drawer, dialogs, and settings. A manual browser smoke test passed on 2026-12-25. Because the harness is not committed and ran against a mock API, the committed suite and CI gate remain pending.
 
 ## Alternatives considered
 

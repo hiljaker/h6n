@@ -2546,8 +2546,11 @@ export interface components {
             root_cause: string;
             what_went_well: string;
             what_went_wrong: string;
-            /** Format: date-time */
-            updated_at: string | null;
+            /**
+             * Format: date-time
+             * @description Set by the server; ignored if sent by a client.
+             */
+            updated_at?: string | null;
         };
         ActionItem: {
             /** Format: uuid */

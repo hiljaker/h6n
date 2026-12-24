@@ -1369,13 +1369,13 @@ components:
         sent_at: { type: string, format: date-time, nullable: true }
     Postmortem:
       type: object
-      required: [impact, root_cause, what_went_well, what_went_wrong, updated_at]
+      required: [impact, root_cause, what_went_well, what_went_wrong]
       properties:
         impact: { type: string }
         root_cause: { type: string }
         what_went_well: { type: string }
         what_went_wrong: { type: string }
-        updated_at: { type: string, format: date-time, nullable: true }
+        updated_at: { type: string, format: date-time, nullable: true, description: Set by the server; ignored if sent by a client. }
     ActionItem:
       type: object
       required: [id, incident_id, title, done, created_at]

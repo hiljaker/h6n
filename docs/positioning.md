@@ -126,9 +126,9 @@ All hypotheses below are **unvalidated**. No user interviews, design partners, o
 
 - **User interviews:** none.
 - **Design partners:** none.
-- **Usability tests:** none.
+- **Usability tests:** none with real users. Engineering verification only: a temporary Playwright harness against a mock API (kept outside the repository, not committed) exercised the dashboard flows, role-based UI, a 360px mobile layout, and axe-core WCAG 2.0/2.1/2.2 A + AA checks (0 violations) on the frontend; this is not user validation.
 - **Instrumented telemetry:** none. h6n does not include phone-home analytics. Validation during alpha/beta comes from moderated onboarding, interviews, importer conflict reports shared with consent, and workspace-level numbers that the team exports from its own dashboard.
-- **Performance measurements:** ingest-only baseline runs (unique triggers and dedupe traffic) on one laptop-class host are recorded in [performance.md](performance.md). Escalation timing, delivery throughput and retries, read load, crash recovery timing, and multi-worker scaling are not measured yet.
+- **Performance measurements:** ingest-only baseline runs (unique triggers and dedupe traffic) on one laptop-class host, plus the built dashboard bundle sizes, are recorded in [performance.md](performance.md). Dashboard load time, escalation timing, delivery throughput and retries, read load, crash recovery timing, and multi-worker scaling are not measured yet.
 
 The alpha and beta plans in [prd.md](prd.md) exist to test H1-H8. Features listed as hypotheses are not treated as facts in the README or release notes.
 

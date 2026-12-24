@@ -1,6 +1,6 @@
 # Test strategy
 
-This document describes the tests that exist today, the CI gates that run them, and what must still be added before v0.2 and v1.0. It distinguishes clearly between automated coverage and manual verification.
+This document describes the tests that exist today, the CI gates that run them, and what must still be added before v0.2 and v1.0. It distinguishes clearly between automated coverage, one-off external verification (the temporary frontend Playwright/axe harness, which is not committed), and manual verification.
 
 ## 1. Principles
 
@@ -19,9 +19,12 @@ This document describes the tests that exist today, the CI gates that run them, 
 | Notify unit tests | `internal/notify/notify_test.go` | `go test ./internal/notify` | Message text contains the ack link; webhook JSON fields; Telegram inline URL button; channel validation errors; HTTP failure errors do not leak secrets |
 | Importer unit tests | `internal/importer/importer_test.go` | `go test ./internal/importer` | OnCall and Opsgenie planning against fake HTTP servers; bad token handling; cross-host Opsgenie pagination is refused |
 | API integration tests | `internal/api/integration_test.go` (`//go:build integration`) | `TEST_DATABASE_URL=... go test -tags=integration -count=1 ./...` | See section 3 |
-| Manual browser smoke | recorded 2026-12-25 | manual | Sign-in, Overview, incident detail, acknowledge via UI, all navigation tabs |
+| Temporary frontend Playwright + axe harness (not committed, outside the repository) | kept outside `web/`; run against a mock API | one-off verification, not a repository command | All CRUD flows passed (login errors 401/429/500, logout, session expiry reset, overview quick actions, incident filters/drawer/notes/postmortem/action items, schedules/layers/overrides/on-call preview, escalation steps/rename/delete conflicts, services and ingest sources reveal/copy/rotate, channels create/edit/test/toggle/delete, quiet hours, members, tokens, config export/apply/warnings, empty-workspace onboarding). Role checks passed for owner, responder, and viewer (write actions hidden, read-only notices shown, viewer/responder sessions made no admin endpoint calls). 360px mobile passed (no horizontal overflow on any view, full-screen drawer sheet, controls at least 44px, channel dialog fits viewport). axe-core (WCAG 2.0/2.1/2.2 A + AA) reported 0 violations across login, all views, incident drawer, dialogs, and settings; skip link, reduced-motion handling, focus trap/restore, nested confirm-over-drawer, and background inert while dialogs are open were exercised. Built `web/out` measured about 972 KB total (JS chunks about 224 KB gzip total, CSS 10.5 KB gzip, `index.html` 6.3 KB). **Not a committed suite or CI gate (H6N-26).** |
+| Manual browser smoke | recorded 2026-12-25 | manual | Sign-in, Overview, incident detail, acknowledge via the ack page, all navigation tabs |
 
 The integration `TestMain` requires `TEST_DATABASE_URL`; if it is unset the package prints a skip message and exits `0` (the Makefile target and CI both require the variable). It drops and recreates the `public` schema, applies the embedded migrations, and each test creates an isolated workspace with a random suffix, an `httptest.Server` with a fixed clock, and a cookie-jar client.
+
+There are no committed frontend test files and no CI Playwright or axe job. The temporary harness above ran against a mock API, not the Go server, so it does not cover the embedded production build, real session cookies/Origin checks, the Go-rendered ack page, or CSP headers; those remain for the committed suite (H6N-26).
 
 ## 3. Integration test coverage
 
@@ -52,7 +55,7 @@ Release workflow (`on: push: tags: v*`): builds the web export, runs GoReleaser 
 
 OpenAPI tooling: the lint step runs in the CI web job and is wrapped by `make openapi-lint`; `redocly.yaml` extends `recommended` and disables only `operation-operationId`, `operation-4xx-response`, and `tag-description`. The lint passes with 0 errors and 0 warnings. `make web-types` regenerates `web/lib/api-types.gen.ts` from `api/openapi.yaml` with openapi-typescript; the generated file is in the repository and typechecks as part of `tsc --noEmit`. CI does not regenerate or diff the types file, so run `make web-types` when the contract changes.
 
-Not in CI today: Playwright/axe, Markdown link checks, dependency license inventory, SBOM/artifact signing, load tests, and the crash/kill harness. These are required additions, not existing gates.
+Not in CI today: Playwright/axe (a temporary harness outside the repository verified the UI and axe-core with 0 violations, but it is not committed; H6N-26), Markdown link checks, dependency license inventory, SBOM/artifact signing, load tests, and the crash/kill harness. These are required additions, not existing gates.
 
 ## 5. Required additions
 
@@ -84,16 +87,24 @@ The current tests simulate a crash by leaving a row in `sending` and advancing t
 - For every route with an ID, test a second workspace's ID and assert `404` with the other workspace unchanged. Do the same for state-changing reference fields (member IDs, step targets, service policies, config references).
 - Add cross-workspace tests for audit events, maintenance windows, API tokens, ack tokens, and ingest keys.
 
-### 5.5 Browser tests: Playwright and axe (pending)
+### 5.5 Browser tests: Playwright and axe (committed suite pending, H6N-26)
 
-No Playwright or axe suite exists. When added, it should:
+No Playwright or axe test files are committed and CI has no browser job. A temporary Playwright harness against a mock API (kept outside the repository) verified the following on the frontend; the results are evidence that the UI works, not a substitute for a committed gate:
 
-- run against the production build (Go binary with embedded `web/out` from `make web-build`, production CSP headers, fake providers) at `http://127.0.0.1:<port>`;
-- cover: sign-in/out and error; Overview; create schedule/layer/override and preview on-call; create policy/steps, service, ingest source (key shown once, rotate); create and test channels; trigger via `/v2/enqueue` and see the incident; acknowledge from `/ack/{token}` in a logged-out 320px mobile context; resolve; notes; postmortem and action items; quiet hours settings; member add/role change/remove; API token create/revoke; config export/apply; role-based hiding for viewer and responder; resolved/expired/unknown ack pages; empty and error states;
-- run `@axe-core/playwright` on sign-in, Overview, Incidents, incident detail, On-call, Escalation, Services, Channels, Settings, and the ack page, with serious/critical violations failing the job;
+- **CRUD flows:** login errors (401/429/500), logout, session expiry reset; overview quick actions; incident filters, drawer, notes, postmortem, action items; schedules, layers, overrides, on-call preview; escalation steps, rename, delete conflicts; services and ingest sources reveal/copy/rotate; channels create/edit/test/toggle/delete; quiet hours; members; tokens; config export/apply/warnings; empty-workspace onboarding.
+- **Roles:** owner, responder, and viewer checks passed; write actions are hidden, read-only notices are shown, and viewer/responder sessions made no admin endpoint calls.
+- **Mobile (360px):** no horizontal overflow on any view, the incident drawer is a full-screen sheet, controls are at least 44px, and the channel dialog fits the viewport.
+- **Accessibility:** axe-core (WCAG 2.0/2.1/2.2 A + AA) reported 0 violations across login, all views, incident drawer, dialogs, and settings; skip link, reduced-motion handling, focus trap/restore, nested confirm-over-drawer, and background inert while dialogs are open were exercised.
+- **Bundle (built `web/out`):** about 972 KB total; JS chunks about 224 KB gzip total; CSS 10.5 KB gzip; `index.html` 6.3 KB. Stack: Next.js 16.5.3, React 19.3.1, strict TypeScript 5.9.3, TanStack Query 5.108.9, ESLint 10, plain CSS, inline SVG; no external fonts or CDNs.
+
+Limits of that verification: it ran against a mock API, not the Go server; it did not cover the embedded production build, real session cookies and Origin checks, the Go-rendered ack page, CSP headers, or cross-browser behavior. The committed suite (H6N-26) should:
+
+- live in the repository (for example `web/` Playwright tests) and run in CI against the production build (Go binary with embedded `web/out` from `make web-build`, production CSP headers, fake providers) at `http://127.0.0.1:<port>`;
+- cover the flows above end to end through the real API, plus triggering via `/v2/enqueue`, acknowledge from `/ack/{token}` in a logged-out 320px mobile context, resolved/expired/unknown ack pages, role-based hiding enforced alongside API RBAC, and error/empty states;
+- run `@axe-core/playwright` on the login view, all dashboard views, the incident drawer, dialogs, settings, and the Go-rendered ack page, with serious/critical violations failing the job;
 - assert that all network requests are same-origin and that web storage contains no tokens.
 
-Until this exists, accessibility and mobile behavior are verified manually (smoke test 2026-12-25 for basic flows; ack page CSS provides 52px buttons and a 600px max-width mobile layout).
+Until then, accessibility and mobile behavior outside the temporary harness rest on the manual smoke test (2026-12-25) and the ack page CSS (52px buttons, 600px max-width mobile layout).
 
 ### 5.6 Load tests
 
@@ -111,7 +122,7 @@ Until this exists, accessibility and mobile behavior are verified manually (smok
 
 - Coverage is collected with `go test -covermode=atomic -coverprofile=coverage.out ./...`; `coverage.out` and `coverage.html` are ignored and not committed.
 - There is no global percentage threshold. Priority areas for branch coverage: schedule resolution, delivery state machine and leases, auth/session/token rejection paths, tenant-scoped handlers, config apply, importers.
-- Frontend coverage is scenario-based through Playwright once it exists; there is no frontend unit test suite today.
+- Frontend coverage is scenario-based through Playwright once a committed suite exists; there are no committed frontend test files and no frontend unit test suite today. The temporary external harness exercised the flows and axe checks listed in section 5.5 against a mock API only.
 - New behavior needs tests; bug fixes need a regression test that fails without the fix.
 
 ## 7. Manual and drill checks per release

@@ -3,7 +3,7 @@
 - **Product:** h6n, self-hosted on-call, escalation, and lightweight postmortem tool
 - **License:** Apache-2.0
 - **Audience:** small developer teams (2 to 20 people), English-first, global
-- **Status (2026-12-25):** the v0.1.0 scope described below is implemented in this repository. Go unit tests and PostgreSQL integration tests pass. There is no release tag, no real-team usage, no Playwright/axe suite, and no clean-host deployment dry run yet. See [docs/README.md](README.md) for verified implementation details and known gaps.
+- **Status (2026-12-25):** the v0.1.0 scope described below is implemented in this repository. Go unit tests and PostgreSQL integration tests pass. The frontend was verified with a temporary Playwright harness against a mock API (kept outside the repository, not committed), including axe-core WCAG 2.0/2.1/2.2 A + AA with 0 violations. There is no release tag, no real-team usage, no committed Playwright/axe suite or CI browser job, and no clean-host deployment dry run yet. See [docs/README.md](README.md) for verified implementation details and known gaps.
 - **Related:** [positioning.md](positioning.md), [srs.md](srs.md), [`api/openapi.yaml`](../api/openapi.yaml), [CHANGELOG.md](../CHANGELOG.md)
 
 Every metric in section 5 is a **target** unless it is explicitly marked as measured. User hypotheses H1-H8 in [positioning.md](positioning.md) are unvalidated.
@@ -103,13 +103,13 @@ Goal: one team can install h6n, connect a monitoring source and at least one not
 | Notifications | Channels `telegram`, `smtp`, `slack`, `discord`, `webhook`, `log`; AES-256-GCM channel secrets; durable `notification_deliveries`; leases and exponential retries up to `H6N_DELIVERY_MAX_ATTEMPTS` | NOT-01 to NOT-05, NOT-07, OPS-05 |
 | Acknowledge | 7-day capability token per incident; Go-rendered mobile-friendly `/ack/{token}` page with Acknowledge and Resolve; JSON `GET`/`POST /api/v1/ack/{token}`; Telegram inline URL button | ACK-01 to ACK-04 |
 | Incidents | List, detail with timeline, deliveries, raw payload; notes; ack/resolve; summary with MTTA/MTTR | INC-01 to INC-06 |
-| Postmortem | Draft fields `impact`, `root_cause`, `what_went_well`, `what_went_wrong`; action items with owner, due date, done | INC-05 |
+| Postmortem | Draft fields `impact`, `root_cause`, `what_went_well`, `what_went_wrong` (the only required request fields; `updated_at` is optional and server-set); action items with owner, due date, done | INC-05 |
 | Config and import | `GET`/`PUT /api/v1/config`; `h6n import oncall`; `h6n import opsgenie`; preview JSON report by default, `--apply` writes | OPS-11, OPS-12; [ADR 0006](adr/0006-config-and-importers.md) |
 | Ops | `h6n serve` (auto-migrates), `h6n migrate`, `h6n seed --demo`, `h6n version`, `/healthz`, `/readyz`, `/metrics`, Dockerfile, Compose, GoReleaser config and tag-triggered release workflow | OPS-01 to OPS-10 |
-| Frontend | Next.js 16 static export embedded in the binary: Overview, Incidents, On-call, Escalation, Services, Channels, Settings (quiet hours, members, API tokens, config) | UX-01 to UX-06 |
-| Automated tests | Go unit tests; Postgres integration tests; CI for Go lint/vet/golangci-lint/race unit/integration/build, web typecheck/build, Redocly OpenAPI lint, gitleaks/gosec/govulncheck | OSS-02, OSS-05 |
+| Frontend | Next.js 16.5.3 static export (React 19.3.1, strict TypeScript 5.9.3, TanStack Query 5.108.9, ESLint 10, plain CSS, inline SVG icons; no external fonts or CDNs) embedded in the binary: Overview, Incidents, On-call, Escalation, Services, Channels, Settings (quiet hours, members, API tokens, config); React-state tabs, no deep links, no polling, single-page incident list up to 100 | UX-01 to UX-06 |
+| Automated tests | Go unit tests; Postgres integration tests; CI for Go lint/vet/golangci-lint/race unit/integration/build, web typecheck/build, Redocly OpenAPI lint, gitleaks/gosec/govulncheck; frontend verified with a temporary Playwright/axe harness outside the repository (not a CI gate) | OSS-02, OSS-05 |
 
-Not in v0.1.0 (known gaps): dashboard UI for maintenance windows, audit events, and password reset; Playwright/axe automated suite; transactional config apply; importer support for creating users or preserving rotation member order; user-selectable per-user notification routing.
+Not in v0.1.0 (known gaps): dashboard UI for maintenance windows, audit events, and password reset; committed Playwright/axe browser suite and CI job (temporary external harness only, H6N-26); transactional config apply; importer support for creating users or preserving rotation member order; user-selectable per-user notification routing.
 
 ### 4.2 v0.2.0 beta
 
@@ -119,7 +119,7 @@ Goal: close the gaps that would hurt real teams and validate with them. Beta is 
 | --- | --- |
 | Delivery and config correctness | Decide whether generic webhook payloads gain an idempotency key or signature; make config apply atomic, or document partial apply explicitly in the contract and UI. |
 | Dashboard coverage | UI for maintenance windows, audit events, password reset, and (if still desired) a channel secret indicator on config apply. URL-addressable views for incidents are a SHOULD. |
-| Browser tests | Playwright + axe suite running in CI against the embedded build, covering the scenarios in [test-strategy.md](test-strategy.md). |
+| Browser tests | Commit the Playwright + axe suite (H6N-26) and run it in CI against the embedded build and real Go API, covering the scenarios in [test-strategy.md](test-strategy.md); the temporary harness outside the repository is not a substitute for a committed gate. |
 | Importer improvements | Populate `unmatched_emails`, show conflicts in preview (requires read-only DB access or an explicit note), preserve rotation member order, report Opsgenie time restrictions, make `--apply` transactional, and create users only if a safe credential handoff exists. |
 | Scheduling edges | Tests and an explicit rule for handovers that fall in a DST gap or repeated hour and for skipped civil dates. |
 | Tenancy hardening | Decide between composite `(workspace_id, id)` foreign keys and RLS as defense in depth; add full route x role x workspace matrices. |
@@ -177,7 +177,7 @@ Targets are goals for alpha/beta/v1.0. Measured values come only from [performan
 | --- | --- | --- | --- |
 | Backup restore | A restored `pg_dump` resumes pending escalations and serves the dashboard | Documented restore drill repeated before each release | Not measured |
 | Dependency vulnerabilities | No known exploitable high or critical vulnerability in first-party code or direct dependencies at release time | `govulncheck` and Gosec in CI; clean at the time of writing | Checked once, repeat at release |
-| Accessibility | Zero serious or critical axe violations on login, incident detail, and ack page; ack page usable at 320px width | Manual smoke passed 2026-12-25; automated Playwright + axe pending | Manual smoke only |
+| Accessibility | Zero serious or critical axe violations on login, incident detail, and ack page; ack page usable at 320px width | Dashboard (login, all views, incident drawer, dialogs, settings) verified with a temporary Playwright + axe-core harness against a mock API: 0 violations at WCAG 2.0/2.1/2.2 A + AA; 360px mobile passed; ack page checked manually (52px buttons, 600px max width). Committed Playwright/axe CI gate and 320px automated check pending (H6N-26) | Verified in temporary harness only; not a CI gate |
 
 ## 6. Release criteria
 
@@ -192,7 +192,7 @@ Met or mostly met:
 
 Still open before calling the alpha done:
 
-- Playwright + axe suite in CI (or an explicit decision to ship alpha without it, recorded in release notes).
+- Committed Playwright + axe suite in CI (H6N-26), or an explicit decision to ship alpha without it, recorded in release notes. A temporary harness outside the repository verified UI flows, role checks, 360px mobile layout, and axe-core (0 violations), but it is not committed and is not a CI gate.
 - Clean-host install dry run following [operations.md](operations.md) from an empty machine, timed.
 - Full route-by-route RBAC and cross-tenant matrix.
 - A tagged release via the release workflow, or an explicit decision to stay untagged.

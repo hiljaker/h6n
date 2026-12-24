@@ -1,10 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, api, errorMessage, setUnauthorizedHandler } from '@/lib/api';
 import { qk } from '@/lib/queryKeys';
-import { SessionProvider, VIEWS, type View } from '@/lib/session';
+import { SessionProvider, type View } from '@/lib/session';
 import type { Me } from '@/lib/types';
 import { AppShell } from './AppShell';
 import { Login } from './Login';
@@ -20,12 +20,6 @@ const VIEW_TITLES: Record<View, string> = {
   channels: 'Channels',
   settings: 'Settings',
 };
-
-function readViewFromHash(): View {
-  if (typeof window === 'undefined') return 'overview';
-  const raw = window.location.hash.replace(/^#\/?/, '').toLowerCase();
-  return (VIEWS as readonly string[]).includes(raw) ? (raw as View) : 'overview';
-}
 
 function createQueryClient(): QueryClient {
   return new QueryClient({
@@ -172,27 +166,31 @@ function AuthGate() {
 }
 
 function AuthenticatedApp({ me, onSignOut }: { me: Me; onSignOut: () => Promise<void> }) {
-  const [view, setView] = useState<View>(() => readViewFromHash());
+  // Single SPA route: the active view lives in React state only. Leaving browser
+  // history to Next.js avoids fighting the App Router over history.state.
+  const [view, setView] = useState<View>('overview');
+  const viewRef = useRef<View>('overview');
   const [selectedIncidentId, setSelectedIncidentId] = useState<string | null>(null);
-
-  useEffect(() => {
-    const handleHashChange = () => setView(readViewFromHash());
-    window.addEventListener('hashchange', handleHashChange);
-    return () => window.removeEventListener('hashchange', handleHashChange);
-  }, []);
 
   useEffect(() => {
     document.title = `${VIEW_TITLES[view]} · h6n`;
   }, [view]);
 
   const navigate = useCallback((next: View) => {
+    const changed = viewRef.current !== next;
+    viewRef.current = next;
     setView(next);
     if (next !== 'incidents') setSelectedIncidentId(null);
-    if (readViewFromHash() !== next) {
-      const base = window.location.pathname + window.location.search;
-      window.history.pushState(null, '', `${base}#${next}`);
-    }
     window.scrollTo({ top: 0, behavior: 'auto' });
+    if (changed) {
+      // Move focus to the new view's main landmark so keyboard and screen reader
+      // users land in the content instead of on the old, unmounted control.
+      // Skip when a dialog (for example the incident drawer) opens with the view.
+      window.requestAnimationFrame(() => {
+        if (document.querySelector('[role="dialog"]')) return;
+        document.getElementById('main-content')?.focus({ preventScroll: true });
+      });
+    }
   }, []);
 
   return (

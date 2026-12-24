@@ -1,6 +1,6 @@
 # Case study: alpha and beta pilots
 
-> **Status: no pilots yet.** No external team has used h6n, no interviews have been conducted, and no case study exists. The manual browser smoke test (2026-12-25) and the ingest-only load numbers in [performance.md](performance.md) were produced internally and are not pilot evidence. This document is the plan and template for writing a case study honestly when pilot data exists. Nothing here is a result. Do not add names, quotes, logos, numbers, or dates to this file until they come from a real pilot with written permission.
+> **Status: no pilots yet.** No external team has used h6n, no interviews have been conducted, and no case study exists. The manual browser smoke test (2026-12-25), the temporary Playwright/axe frontend harness (kept outside the repository, not committed), and the load and bundle numbers in [performance.md](performance.md) were produced internally and are not pilot evidence. This document is the plan and template for writing a case study honestly when pilot data exists. Nothing here is a result. Do not add names, quotes, logos, numbers, or dates to this file until they come from a real pilot with written permission.
 
 h6n's product hypotheses (H1-H8 in [positioning.md](positioning.md)) are unvalidated. The only way they stop being hypotheses is evidence from real teams. This file describes how that evidence is collected, what is published, and what is deliberately not published.
 

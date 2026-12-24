@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type MouseEvent } from 'react';
+import { useState } from 'react';
 import { initials, type View } from '@/lib/session';
 import type { Me } from '@/lib/types';
 import { Channels } from './Channels';
@@ -41,12 +41,6 @@ export function AppShell({
   const [signingOut, setSigningOut] = useState(false);
   const { workspace, user, role } = me;
 
-  function handleNav(event: MouseEvent<HTMLAnchorElement>, next: View) {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
-    event.preventDefault();
-    onNavigate(next);
-  }
-
   async function handleSignOut() {
     setSigningOut(true);
     try {
@@ -64,10 +58,15 @@ export function AppShell({
 
       <header className="topbar">
         <div className="topbar-inner">
-          <a href="#overview" className="brand" onClick={(event) => handleNav(event, 'overview')}>
+          <button
+            type="button"
+            className="brand"
+            aria-label="h6n, go to Overview"
+            onClick={() => onNavigate('overview')}
+          >
             <span className="brand-lamp" aria-hidden="true" />
             <span className="brand-word">h6n</span>
-          </a>
+          </button>
           <span className="topbar-sep" aria-hidden="true">
             /
           </span>
@@ -93,15 +92,16 @@ export function AppShell({
             {NAV.map((item) => {
               const active = view === item.view;
               return (
-                <a
+                <button
                   key={item.view}
-                  href={`#${item.view}`}
+                  type="button"
+                  data-view={item.view}
                   className={`nav-link ${active ? 'is-active' : ''}`}
                   aria-current={active ? 'page' : undefined}
-                  onClick={(event) => handleNav(event, item.view)}
+                  onClick={() => onNavigate(item.view)}
                 >
                   {item.label}
-                </a>
+                </button>
               );
             })}
           </div>

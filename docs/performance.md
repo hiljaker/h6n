@@ -1,6 +1,6 @@
 # Performance
 
-> **Status (2026-12-25): ingest-only baseline measured.** One set of runs covers PagerDuty-compatible `trigger` ingest (unique and dedupe-heavy traffic) on a single laptop-class host. Escalation timing, delivery throughput and retries, read API throughput, CPU/memory usage, crash recovery timing, multi-worker scaling, and storage growth in bytes have **not** been measured. Those sections stay marked **Pending**. Do not cite results outside section 3, and do not generalize section 3 beyond its recorded environment.
+> **Status (2026-12-25): ingest-only baseline and dashboard bundle sizes measured.** One set of runs covers PagerDuty-compatible `trigger` ingest (unique and dedupe-heavy traffic) on a single laptop-class host, and the built static dashboard bundle was measured from `web/out`. Escalation timing, delivery throughput and retries, read API throughput, CPU/memory usage, crash recovery timing, multi-worker scaling, storage growth in bytes, and dashboard load time have **not** been measured. Those sections stay marked **Pending**. Do not cite results outside section 3, and do not generalize section 3 beyond its recorded environment.
 
 The success targets in [prd.md](prd.md) (for example p95 escalation skew within 5 seconds and 99% of deliveries within 60 seconds on healthy channels under the reference load) are targets, not measurements. Nothing here is a benchmark against other tools.
 
@@ -98,6 +98,17 @@ Row counts are consistent with the dedupe design: every unique trigger creates o
 - CPU and memory usage, PostgreSQL settings beyond defaults, and Docker resource limits were not recorded.
 - Only `trigger` events were sent. `acknowledge`, `resolve`, escalation, suppression, and delivery were not part of this run.
 
+### Dashboard bundle (measured 2026-12-25)
+
+Sizes of the static export in `web/out` from the frontend verification build (Next.js 16.5.3, React 19.3.1, strict TypeScript 5.9.3, TanStack Query 5.108.9, plain CSS, inline SVG, no external fonts or CDNs). Figures are build output sizes; load time over a network was not measured.
+
+| Asset group | Size |
+| --- | --- |
+| Total `web/out` | about 972 KB |
+| JS chunks (gzip total) | about 224 KB |
+| CSS (gzip) | 10.5 KB |
+| `index.html` | 6.3 KB |
+
 ### Not measured (Pending)
 
 The following are **Pending** in this repository snapshot. Run the described scenarios and record results with the environment table above before making any claim:
@@ -109,7 +120,7 @@ The following are **Pending** in this repository snapshot. Run the described sce
 - Crash recovery timing: how long after a worker restart due jobs and deliveries drain, and duplicate counts after `kill -9`.
 - Multiple worker processes sharing one PostgreSQL.
 - Storage growth in bytes per 1,000 incidents (row counts alone are known).
-- Dashboard asset size and load time.
+- Dashboard load and runtime timing (bundle sizes of the built `web/out` are recorded above; first load, interaction latency, and mobile-network timings are pending).
 
 ## 4. Pending scenario templates
 
