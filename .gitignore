@@ -1,0 +1,47 @@
+# Binaries and build output
+/h6n
+/dist/
+/bin/
+*.exe
+*.test
+*.out
+coverage.out
+coverage.html
+
+# Go workspace
+go.work
+go.work.sum
+
+# Local env and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Generated web assets copied into the Go embed directory
+internal/webui/dist/*
+!internal/webui/dist/.gitkeep
+
+# Local run artifacts
+.run/
+*.log
+
+# Web
+web/node_modules/
+web/.next/
+web/out/
+web/next-env.d.ts
+web/playwright-report/
+web/test-results/
+web/.turbo/
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Local databases / dumps
+*.dump
+*.sql.gz

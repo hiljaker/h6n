@@ -1,0 +1,10 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Generated build output is never committed; ignore local build caches when scanning a working tree."
+paths = [
+  '''web/\.next/''',
+  '''web/node_modules/''',
+  '''internal/webui/dist/''',
+]

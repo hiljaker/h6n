@@ -1,0 +1,12 @@
+.git
+.gitignore
+.github
+.run
+bin
+web/node_modules
+web/.next
+web/out
+internal/webui/dist
+.env
+*.log
+.DS_Store

@@ -1,0 +1,1489 @@
+openapi: 3.0.3
+info:
+  title: h6n API
+  version: 0.1.0
+  description: |
+    Open-source on-call, escalation, and lightweight postmortem API for small teams.
+    All application endpoints are served on the same origin as the dashboard at /api/v1.
+    Ingest endpoints are intentionally outside /api/v1 and authenticate with per-source keys.
+  license:
+    name: Apache-2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+servers:
+  - url: /
+    description: Same origin
+security:
+  - cookieAuth: []
+  - bearerAuth: []
+tags:
+  - name: auth
+  - name: workspace
+  - name: schedules
+  - name: escalation
+  - name: services
+  - name: ingest
+  - name: channels
+  - name: incidents
+  - name: tokens
+  - name: public
+paths:
+  /api/v1/auth/login:
+    post:
+      tags: [auth]
+      security: []
+      summary: Sign in to a workspace
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, minLength: 8 }
+                workspace_slug: { type: string, description: Required when the user belongs to more than one workspace or the default is not desired. }
+      responses:
+        '200':
+          description: Signed in; sets h6n_session cookie
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /api/v1/auth/logout:
+    post:
+      tags: [auth]
+      summary: Sign out and revoke the current session
+      responses:
+        '204': { description: Signed out }
+  /api/v1/me:
+    get:
+      tags: [auth]
+      summary: Current user, workspace, and role
+      responses:
+        '200':
+          description: Current identity
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '401': { $ref: '#/components/responses/Error' }
+  /api/v1/members:
+    get:
+      tags: [workspace]
+      summary: List workspace members
+      responses:
+        '200':
+          description: Members
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [members]
+                properties:
+                  members:
+                    type: array
+                    items: { $ref: '#/components/schemas/Member' }
+    post:
+      tags: [workspace]
+      summary: Create a local member account (owner/admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, name, password, role]
+              properties:
+                email: { type: string, format: email }
+                name: { type: string, minLength: 1, maxLength: 120 }
+                password: { type: string, minLength: 12, maxLength: 200 }
+                role: { $ref: '#/components/schemas/Role' }
+      responses:
+        '201':
+          description: Member created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Member' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/members/{memberId}:
+    parameters:
+      - $ref: '#/components/parameters/MemberId'
+    patch:
+      tags: [workspace]
+      summary: Change a member role (owner/admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                role: { $ref: '#/components/schemas/Role' }
+                password: { type: string, minLength: 12, maxLength: 200, description: Owner/admin can reset a member password; active sessions in this workspace are revoked. }
+              description: Provide role, password, or both.
+      responses:
+        '200':
+          description: Updated member
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Member' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [workspace]
+      summary: Remove a member (owner/admin; cannot remove the last owner)
+      responses:
+        '204': { description: Removed }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/settings:
+    get:
+      tags: [workspace]
+      summary: Workspace settings
+      responses:
+        '200':
+          description: Settings
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Settings' }
+    put:
+      tags: [workspace]
+      summary: Update workspace settings (owner/admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Settings' }
+      responses:
+        '200':
+          description: Updated settings
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Settings' }
+  /api/v1/channels:
+    get:
+      tags: [channels]
+      summary: List notification channels (secrets omitted)
+      responses:
+        '200':
+          description: Channels
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [channels]
+                properties:
+                  channels:
+                    type: array
+                    items: { $ref: '#/components/schemas/Channel' }
+    post:
+      tags: [channels]
+      summary: Create a notification channel (owner/admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, type, config]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 120 }
+                type: { $ref: '#/components/schemas/ChannelType' }
+                is_enabled: { type: boolean, default: true }
+                config: { type: object, additionalProperties: true, description: "Non-secret config. telegram: {chat_id}; smtp: {host,port,username,from,to,tls}; slack/discord: {}; webhook: {}; log: {}" }
+                secret: { type: string, description: "Secret value: telegram bot_token, smtp password, slack/discord webhook URL, webhook URL." }
+      responses:
+        '201':
+          description: Channel created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Channel' }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/v1/channels/{channelId}:
+    parameters:
+      - name: channelId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    patch:
+      tags: [channels]
+      summary: Update a channel (owner/admin). Omit secret to keep it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                is_enabled: { type: boolean }
+                config: { type: object, additionalProperties: true }
+                secret: { type: string }
+      responses:
+        '200':
+          description: Updated channel
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Channel' }
+    delete:
+      tags: [channels]
+      summary: Delete a channel (owner/admin)
+      responses:
+        '204': { description: Deleted }
+  /api/v1/channels/{channelId}/test:
+    parameters:
+      - name: channelId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [channels]
+      summary: Send a test notification (owner/admin)
+      responses:
+        '200':
+          description: Delivery attempted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, detail]
+                properties:
+                  ok: { type: boolean }
+                  detail: { type: string }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/v1/schedules:
+    get:
+      tags: [schedules]
+      summary: List schedules with layers and overrides
+      responses:
+        '200':
+          description: Schedules
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [schedules]
+                properties:
+                  schedules:
+                    type: array
+                    items: { $ref: '#/components/schemas/Schedule' }
+    post:
+      tags: [schedules]
+      summary: Create a schedule (owner/admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, timezone]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 120 }
+                timezone: { type: string, description: "IANA timezone, e.g. Europe/Berlin" }
+      responses:
+        '201':
+          description: Schedule created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Schedule' }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/v1/schedules/{scheduleId}:
+    parameters:
+      - $ref: '#/components/parameters/ScheduleId'
+    get:
+      tags: [schedules]
+      summary: Get a schedule
+      responses:
+        '200':
+          description: Schedule
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Schedule' }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [schedules]
+      summary: Rename a schedule or change its timezone (owner/admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                timezone: { type: string }
+      responses:
+        '200':
+          description: Updated schedule
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Schedule' }
+    delete:
+      tags: [schedules]
+      summary: Delete a schedule (owner/admin; 409 if referenced by an escalation step)
+      responses:
+        '204': { description: Deleted }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/schedules/{scheduleId}/layers:
+    parameters:
+      - $ref: '#/components/parameters/ScheduleId'
+    post:
+      tags: [schedules]
+      summary: Add a rotation layer (owner/admin). Appended as the lowest-priority layer.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, anchor_at, period_days, handover_time, member_ids]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 120 }
+                anchor_at: { type: string, format: date-time, description: Any instant inside the first rotation period; local date determines rotation day 0. }
+                period_days: { type: integer, minimum: 1, maximum: 366 }
+                handover_time: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$' }
+                member_ids:
+                  type: array
+                  minItems: 1
+                  items: { type: string, format: uuid }
+      responses:
+        '201':
+          description: Schedule with the new layer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Schedule' }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/v1/schedules/{scheduleId}/layers/{layerId}:
+    parameters:
+      - $ref: '#/components/parameters/ScheduleId'
+      - name: layerId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    patch:
+      tags: [schedules]
+      summary: Update a rotation layer (owner/admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, anchor_at, period_days, handover_time, member_ids]
+              properties:
+                name: { type: string }
+                anchor_at: { type: string, format: date-time }
+                period_days: { type: integer, minimum: 1, maximum: 366 }
+                handover_time: { type: string }
+                member_ids:
+                  type: array
+                  minItems: 1
+                  items: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Updated schedule
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Schedule' }
+    delete:
+      tags: [schedules]
+      summary: Delete a rotation layer (owner/admin)
+      responses:
+        '200':
+          description: Updated schedule
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Schedule' }
+  /api/v1/schedules/{scheduleId}/overrides:
+    parameters:
+      - $ref: '#/components/parameters/ScheduleId'
+    post:
+      tags: [schedules]
+      summary: Add an override/swap (owner/admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id, starts_at, ends_at]
+              properties:
+                user_id: { type: string, format: uuid }
+                starts_at: { type: string, format: date-time }
+                ends_at: { type: string, format: date-time }
+      responses:
+        '201':
+          description: Updated schedule
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Schedule' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/schedules/{scheduleId}/overrides/{overrideId}:
+    parameters:
+      - $ref: '#/components/parameters/ScheduleId'
+      - name: overrideId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    delete:
+      tags: [schedules]
+      summary: Remove an override (owner/admin)
+      responses:
+        '200':
+          description: Updated schedule
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Schedule' }
+  /api/v1/schedules/{scheduleId}/oncall:
+    parameters:
+      - $ref: '#/components/parameters/ScheduleId'
+      - name: at
+        in: query
+        required: false
+        schema: { type: string, format: date-time }
+    get:
+      tags: [schedules]
+      summary: Resolve who is on call at an instant (defaults to now)
+      responses:
+        '200':
+          description: On-call entries ordered by priority
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OnCall' }
+  /api/v1/escalation-policies:
+    get:
+      tags: [escalation]
+      summary: List escalation policies
+      responses:
+        '200':
+          description: Policies
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [escalation_policies]
+                properties:
+                  escalation_policies:
+                    type: array
+                    items: { $ref: '#/components/schemas/EscalationPolicy' }
+    post:
+      tags: [escalation]
+      summary: Create an escalation policy (owner/admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 120 }
+                steps:
+                  type: array
+                  items: { $ref: '#/components/schemas/EscalationStepInput' }
+      responses:
+        '201':
+          description: Policy created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EscalationPolicy' }
+  /api/v1/escalation-policies/{policyId}:
+    parameters:
+      - name: policyId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    patch:
+      tags: [escalation]
+      summary: Rename a policy (owner/admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+      responses:
+        '200':
+          description: Updated policy
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EscalationPolicy' }
+    delete:
+      tags: [escalation]
+      summary: Delete a policy (owner/admin; 409 if used by a service)
+      responses:
+        '204': { description: Deleted }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/escalation-policies/{policyId}/steps:
+    parameters:
+      - name: policyId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    put:
+      tags: [escalation]
+      summary: Replace all steps atomically (owner/admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [steps]
+              properties:
+                steps:
+                  type: array
+                  maxItems: 20
+                  items: { $ref: '#/components/schemas/EscalationStepInput' }
+      responses:
+        '200':
+          description: Updated policy
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EscalationPolicy' }
+  /api/v1/services:
+    get:
+      tags: [services]
+      summary: List services
+      responses:
+        '200':
+          description: Services
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [services]
+                properties:
+                  services:
+                    type: array
+                    items: { $ref: '#/components/schemas/Service' }
+    post:
+      tags: [services]
+      summary: Create a service (owner/admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 120 }
+                escalation_policy_id: { type: string, format: uuid, nullable: true }
+      responses:
+        '201':
+          description: Service created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Service' }
+  /api/v1/services/{serviceId}:
+    parameters:
+      - name: serviceId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    patch:
+      tags: [services]
+      summary: Update a service (owner/admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                escalation_policy_id: { type: string, format: uuid, nullable: true }
+      responses:
+        '200':
+          description: Updated service
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Service' }
+    delete:
+      tags: [services]
+      summary: Delete a service (owner/admin)
+      responses:
+        '204': { description: Deleted }
+  /api/v1/ingest-sources:
+    get:
+      tags: [ingest]
+      summary: List ingest sources (keys not returned)
+      responses:
+        '200':
+          description: Sources
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ingest_sources]
+                properties:
+                  ingest_sources:
+                    type: array
+                    items: { $ref: '#/components/schemas/IngestSource' }
+    post:
+      tags: [ingest]
+      summary: Create an ingest source and return its key once (owner/admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [service_id, type, name]
+              properties:
+                service_id: { type: string, format: uuid }
+                type: { $ref: '#/components/schemas/IngestType' }
+                name: { type: string, minLength: 1, maxLength: 120 }
+      responses:
+        '201':
+          description: Created source with one-time key and endpoint
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IngestSourceCreated' }
+  /api/v1/ingest-sources/{sourceId}:
+    parameters:
+      - name: sourceId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    delete:
+      tags: [ingest]
+      summary: Delete an ingest source (owner/admin)
+      responses:
+        '204': { description: Deleted }
+  /api/v1/ingest-sources/{sourceId}/rotate:
+    parameters:
+      - name: sourceId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [ingest]
+      summary: Rotate the source key and return the new key once (owner/admin)
+      responses:
+        '200':
+          description: Rotated source
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IngestSourceCreated' }
+  /api/v1/incidents:
+    get:
+      tags: [incidents]
+      summary: List incidents
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [all, open, acked, resolved], default: all }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        '200':
+          description: Incidents
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [incidents]
+                properties:
+                  incidents:
+                    type: array
+                    items: { $ref: '#/components/schemas/Incident' }
+  /api/v1/incidents/summary:
+    get:
+      tags: [incidents]
+      summary: Workspace incident summary and MTTA/MTTR
+      responses:
+        '200':
+          description: Summary
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IncidentSummary' }
+  /api/v1/incidents/{incidentId}:
+    parameters:
+      - name: incidentId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [incidents]
+      summary: Incident detail with timeline, deliveries, postmortem, and action items
+      responses:
+        '200':
+          description: Incident detail
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IncidentDetail' }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/incidents/{incidentId}/ack:
+    parameters:
+      - name: incidentId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [incidents]
+      summary: Acknowledge an incident (owner/admin/responder)
+      responses:
+        '200':
+          description: Updated incident
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Incident' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/incidents/{incidentId}/resolve:
+    parameters:
+      - name: incidentId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [incidents]
+      summary: Resolve an incident (owner/admin/responder)
+      responses:
+        '200':
+          description: Updated incident
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Incident' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/v1/incidents/{incidentId}/notes:
+    parameters:
+      - name: incidentId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [incidents]
+      summary: Add a timeline note (owner/admin/responder)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body: { type: string, minLength: 1, maxLength: 4000 }
+      responses:
+        '201':
+          description: Added event
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IncidentEvent' }
+  /api/v1/incidents/{incidentId}/postmortem:
+    parameters:
+      - name: incidentId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    put:
+      tags: [incidents]
+      summary: Save postmortem draft fields (owner/admin/responder)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Postmortem' }
+      responses:
+        '200':
+          description: Updated postmortem
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Postmortem' }
+  /api/v1/incidents/{incidentId}/action-items:
+    parameters:
+      - name: incidentId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [incidents]
+      summary: Add a postmortem action item (owner/admin/responder)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title: { type: string, minLength: 1, maxLength: 240 }
+                owner: { type: string, maxLength: 120 }
+                due_date: { type: string, format: date, nullable: true }
+      responses:
+        '201':
+          description: Created action item
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ActionItem' }
+  /api/v1/action-items/{actionItemId}:
+    parameters:
+      - name: actionItemId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    patch:
+      tags: [incidents]
+      summary: Update a postmortem action item (owner/admin/responder)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string }
+                owner: { type: string, nullable: true }
+                due_date: { type: string, format: date, nullable: true }
+                done: { type: boolean }
+      responses:
+        '200':
+          description: Updated action item
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ActionItem' }
+    delete:
+      tags: [incidents]
+      summary: Delete a postmortem action item (owner/admin/responder)
+      responses:
+        '204': { description: Deleted }
+  /api/v1/api-tokens:
+    get:
+      tags: [tokens]
+      summary: List API tokens (owner/admin; never returns the secret)
+      responses:
+        '200':
+          description: Tokens
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [api_tokens]
+                properties:
+                  api_tokens:
+                    type: array
+                    items: { $ref: '#/components/schemas/ApiToken' }
+    post:
+      tags: [tokens]
+      summary: Create an API token; secret returned once (owner/admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, role]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 120 }
+                role: { $ref: '#/components/schemas/Role' }
+      responses:
+        '201':
+          description: Created token with one-time secret
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiTokenCreated' }
+  /api/v1/api-tokens/{tokenId}:
+    parameters:
+      - name: tokenId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    delete:
+      tags: [tokens]
+      summary: Revoke an API token (owner/admin)
+      responses:
+        '204': { description: Revoked }
+  /api/v1/maintenance-windows:
+    get:
+      tags: [workspace]
+      summary: List maintenance windows
+      responses:
+        '200':
+          description: Windows
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [maintenance_windows]
+                properties:
+                  maintenance_windows:
+                    type: array
+                    items: { $ref: '#/components/schemas/MaintenanceWindow' }
+    post:
+      tags: [workspace]
+      summary: Create a maintenance window; outbound notifications are suppressed during it (owner/admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [starts_at, ends_at]
+              properties:
+                starts_at: { type: string, format: date-time }
+                ends_at: { type: string, format: date-time }
+                note: { type: string, maxLength: 500 }
+      responses:
+        '201':
+          description: Created window
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MaintenanceWindow' }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/v1/maintenance-windows/{windowId}:
+    parameters:
+      - name: windowId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    delete:
+      tags: [workspace]
+      summary: Delete a maintenance window (owner/admin)
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/v1/config:
+    get:
+      tags: [workspace]
+      summary: Export declarative configuration (owner/admin; no secrets)
+      responses:
+        '200':
+          description: Configuration document
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConfigDocument' }
+    put:
+      tags: [workspace]
+      summary: Apply declarative configuration idempotently by name (owner/admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConfigDocument' }
+      responses:
+        '200':
+          description: Apply result
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConfigApplyResult' }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/v1/ack/{token}:
+    parameters:
+      - name: token
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [public]
+      security: []
+      summary: Look up an acknowledge link (public capability token)
+      responses:
+        '200':
+          description: Ack page data
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AckInfo' }
+        '404': { $ref: '#/components/responses/Error' }
+        '410': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [public]
+      security: []
+      summary: Acknowledge or resolve through a capability token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: { type: string, enum: [ack, resolve] }
+      responses:
+        '200':
+          description: Updated ack page data
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AckInfo' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '410': { $ref: '#/components/responses/Error' }
+  /v2/enqueue:
+    post:
+      tags: [ingest]
+      security: []
+      summary: PagerDuty Events API v2 compatible ingest
+      description: |
+        Accepts Events API v2 payloads. The routing_key is a h6n ingest source key.
+        Supported event_action values are trigger, acknowledge, and resolve.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PDEvent' }
+      responses:
+        '202':
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  message: { type: string }
+                  dedup_key: { type: string }
+        '400': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /integrations/alertmanager/{key}:
+    post:
+      tags: [ingest]
+      security: []
+      summary: Prometheus Alertmanager webhook receiver
+      parameters:
+        - name: key
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        '202': { description: Accepted }
+        '400': { $ref: '#/components/responses/Error' }
+  /integrations/uptime-kuma/{key}:
+    post:
+      tags: [ingest]
+      security: []
+      summary: Uptime Kuma webhook receiver
+      parameters:
+        - name: key
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        '202': { description: Accepted }
+        '400': { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: h6n_session
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: API token created in workspace settings (h6n_...)
+  parameters:
+    MemberId:
+      name: memberId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    ScheduleId:
+      name: scheduleId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  responses:
+    Error:
+      description: Error envelope
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, example: VALIDATION }
+            message: { type: string }
+            request_id: { type: string }
+    Role:
+      type: string
+      enum: [owner, admin, responder, viewer]
+    User:
+      type: object
+      required: [id, email, name]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        name: { type: string }
+    Workspace:
+      type: object
+      required: [id, name, slug]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        slug: { type: string }
+    Me:
+      type: object
+      required: [user, workspace, role]
+      properties:
+        user: { $ref: '#/components/schemas/User' }
+        workspace: { $ref: '#/components/schemas/Workspace' }
+        role: { $ref: '#/components/schemas/Role' }
+    Member:
+      type: object
+      required: [user_id, email, name, role, created_at]
+      properties:
+        user_id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        name: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+        created_at: { type: string, format: date-time }
+    MaintenanceWindow:
+      type: object
+      required: [id, starts_at, ends_at, note, created_by, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        note: { type: string }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+    Settings:
+      type: object
+      required: [quiet_hours]
+      properties:
+        quiet_hours:
+          type: object
+          required: [enabled, start, end, timezone]
+          properties:
+            enabled: { type: boolean }
+            start: { type: string, example: '22:00', description: "HH:MM in timezone" }
+            end: { type: string, example: '07:00' }
+            timezone: { type: string, example: Europe/Berlin }
+    ChannelType:
+      type: string
+      enum: [telegram, smtp, slack, discord, webhook, log]
+    Channel:
+      type: object
+      required: [id, name, type, is_enabled, config, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        type: { $ref: '#/components/schemas/ChannelType' }
+        is_enabled: { type: boolean }
+        config: { type: object, additionalProperties: true }
+        created_at: { type: string, format: date-time }
+    Schedule:
+      type: object
+      required: [id, name, timezone, layers, overrides, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        timezone: { type: string }
+        created_at: { type: string, format: date-time }
+        layers:
+          type: array
+          items: { $ref: '#/components/schemas/ScheduleLayer' }
+        overrides:
+          type: array
+          items: { $ref: '#/components/schemas/ScheduleOverride' }
+    ScheduleLayer:
+      type: object
+      required: [id, name, position, anchor_at, period_days, handover_time, members]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        position: { type: integer }
+        anchor_at: { type: string, format: date-time }
+        period_days: { type: integer }
+        handover_time: { type: string }
+        members:
+          type: array
+          items:
+            type: object
+            required: [user_id, email, name, position]
+            properties:
+              user_id: { type: string, format: uuid }
+              email: { type: string }
+              name: { type: string }
+              position: { type: integer }
+    ScheduleOverride:
+      type: object
+      required: [id, user_id, email, name, starts_at, ends_at]
+      properties:
+        id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        email: { type: string }
+        name: { type: string }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+    OnCallEntry:
+      type: object
+      required: [user_id, email, name, source]
+      properties:
+        user_id: { type: string, format: uuid }
+        email: { type: string }
+        name: { type: string }
+        source: { type: string, enum: [override, layer] }
+        layer_id: { type: string, format: uuid, nullable: true }
+        layer_name: { type: string, nullable: true }
+    OnCall:
+      type: object
+      required: [at, entries]
+      properties:
+        at: { type: string, format: date-time }
+        entries:
+          type: array
+          items: { $ref: '#/components/schemas/OnCallEntry' }
+    EscalationStepInput:
+      type: object
+      required: [position, delay_seconds, target_type, target_id]
+      properties:
+        position: { type: integer, minimum: 0, maximum: 19 }
+        delay_seconds: { type: integer, minimum: 0, maximum: 86400 }
+        target_type: { type: string, enum: [user, schedule] }
+        target_id: { type: string, format: uuid }
+    EscalationStep:
+      allOf:
+        - $ref: '#/components/schemas/EscalationStepInput'
+        - type: object
+          properties:
+            id: { type: string, format: uuid }
+            target_name: { type: string }
+    EscalationPolicy:
+      type: object
+      required: [id, name, steps]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        steps:
+          type: array
+          items: { $ref: '#/components/schemas/EscalationStep' }
+    Service:
+      type: object
+      required: [id, name, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        escalation_policy_id: { type: string, format: uuid, nullable: true }
+        escalation_policy_name: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+    IngestType:
+      type: string
+      enum: [pagerduty, alertmanager, uptime_kuma]
+    IngestSource:
+      type: object
+      required: [id, service_id, service_name, type, name, key_prefix, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        service_id: { type: string, format: uuid }
+        service_name: { type: string }
+        type: { $ref: '#/components/schemas/IngestType' }
+        name: { type: string }
+        key_prefix: { type: string }
+        created_at: { type: string, format: date-time }
+    IngestSourceCreated:
+      allOf:
+        - $ref: '#/components/schemas/IngestSource'
+        - type: object
+          required: [key, endpoint]
+          properties:
+            key: { type: string, description: Returned once. For pagerduty this is the routing_key. }
+            endpoint: { type: string, description: Absolute or documented endpoint to configure. }
+    Severity:
+      type: string
+      enum: [critical, error, warning, info]
+    IncidentStatus:
+      type: string
+      enum: [open, acked, resolved]
+    Incident:
+      type: object
+      required: [id, service_id, service_name, source_type, dedupe_key, summary, severity, status, triggered_at, last_seen_at]
+      properties:
+        id: { type: string, format: uuid }
+        service_id: { type: string, format: uuid }
+        service_name: { type: string }
+        source_type: { $ref: '#/components/schemas/IngestType' }
+        dedupe_key: { type: string }
+        summary: { type: string }
+        severity: { $ref: '#/components/schemas/Severity' }
+        status: { $ref: '#/components/schemas/IncidentStatus' }
+        triggered_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+        acknowledged_at: { type: string, format: date-time, nullable: true }
+        resolved_at: { type: string, format: date-time, nullable: true }
+    IncidentDetail:
+      allOf:
+        - $ref: '#/components/schemas/Incident'
+        - type: object
+          required: [events, deliveries, postmortem, action_items, metrics]
+          properties:
+            events:
+              type: array
+              items: { $ref: '#/components/schemas/IncidentEvent' }
+            deliveries:
+              type: array
+              items: { $ref: '#/components/schemas/Delivery' }
+            postmortem: { $ref: '#/components/schemas/Postmortem' }
+            action_items:
+              type: array
+              items: { $ref: '#/components/schemas/ActionItem' }
+            metrics:
+              type: object
+              properties:
+                mtta_seconds: { type: integer, nullable: true }
+                mttr_seconds: { type: integer, nullable: true }
+            raw_payload: { type: object, additionalProperties: true, nullable: true }
+    IncidentEvent:
+      type: object
+      required: [id, type, created_at]
+      properties:
+        id: { type: integer }
+        type: { type: string, example: triggered }
+        data: { type: object, additionalProperties: true }
+        created_at: { type: string, format: date-time }
+    Delivery:
+      type: object
+      required: [id, channel_id, channel_name, channel_type, step_position, status, attempts, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        channel_id: { type: string, format: uuid }
+        channel_name: { type: string }
+        channel_type: { $ref: '#/components/schemas/ChannelType' }
+        step_position: { type: integer }
+        status: { type: string, enum: [pending, sending, sent, failed, cancelled, suppressed] }
+        attempts: { type: integer }
+        last_error: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+        sent_at: { type: string, format: date-time, nullable: true }
+    Postmortem:
+      type: object
+      required: [impact, root_cause, what_went_well, what_went_wrong, updated_at]
+      properties:
+        impact: { type: string }
+        root_cause: { type: string }
+        what_went_well: { type: string }
+        what_went_wrong: { type: string }
+        updated_at: { type: string, format: date-time, nullable: true }
+    ActionItem:
+      type: object
+      required: [id, incident_id, title, done, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        incident_id: { type: string, format: uuid }
+        title: { type: string }
+        owner: { type: string, nullable: true }
+        due_date: { type: string, format: date, nullable: true }
+        done: { type: boolean }
+        created_at: { type: string, format: date-time }
+    IncidentSummary:
+      type: object
+      required: [open, acknowledged, resolved_24h, total_30d, mtta_seconds, mttr_seconds]
+      properties:
+        open: { type: integer }
+        acknowledged: { type: integer }
+        resolved_24h: { type: integer }
+        total_30d: { type: integer }
+        mtta_seconds: { type: integer, nullable: true }
+        mttr_seconds: { type: integer, nullable: true }
+    ApiToken:
+      type: object
+      required: [id, name, role, token_prefix, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+        token_prefix: { type: string }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time, nullable: true }
+        revoked_at: { type: string, format: date-time, nullable: true }
+    ApiTokenCreated:
+      allOf:
+        - $ref: '#/components/schemas/ApiToken'
+        - type: object
+          required: [token]
+          properties:
+            token: { type: string, description: Returned once. }
+    ConfigDocument:
+      type: object
+      required: [version, schedules, escalation_policies, services]
+      properties:
+        version: { type: integer, example: 1 }
+        schedules:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+            description: name, timezone, layers with name/anchor_at/period_days/handover_time/member_emails; overrides with user_email/starts_at/ends_at
+        escalation_policies:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+            description: name, steps with position/delay_seconds/target_type/target_name (user email or schedule name)
+        services:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+            description: name, escalation_policy (name or null)
+        channels:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+            description: name, type, is_enabled, config (no secrets)
+    ConfigApplyResult:
+      type: object
+      required: [applied, created, updated, warnings]
+      properties:
+        applied: { type: boolean }
+        created: { type: integer }
+        updated: { type: integer }
+        warnings: { type: array, items: { type: string } }
+    AckInfo:
+      type: object
+      required: [incident, workspace_name, expired]
+      properties:
+        workspace_name: { type: string }
+        expired: { type: boolean }
+        incident:
+          type: object
+          properties:
+            id: { type: string, format: uuid }
+            summary: { type: string }
+            severity: { $ref: '#/components/schemas/Severity' }
+            status: { $ref: '#/components/schemas/IncidentStatus' }
+            service_name: { type: string }
+            triggered_at: { type: string, format: date-time }
+            acknowledged_at: { type: string, format: date-time, nullable: true }
+            resolved_at: { type: string, format: date-time, nullable: true }
+    PDEvent:
+      type: object
+      required: [routing_key, event_action]
+      properties:
+        routing_key: { type: string }
+        event_action: { type: string, enum: [trigger, acknowledge, resolve] }
+        dedup_key: { type: string, maxLength: 255 }
+        payload:
+          type: object
+          properties:
+            summary: { type: string, maxLength: 1024 }
+            source: { type: string }
+            severity: { $ref: '#/components/schemas/Severity' }
+            timestamp: { type: string, format: date-time }
+            component: { type: string }
+            group: { type: string }
+            class: { type: string }
+            custom_details: { type: object, additionalProperties: true }

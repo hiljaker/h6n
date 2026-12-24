@@ -1,0 +1,9 @@
+extends:
+  - recommended
+
+# Contract correctness rules stay on. These three are documentation-style
+# warnings that add noise without catching broken schemas in h6n's API.
+rules:
+  operation-operationId: off
+  operation-4xx-response: off
+  tag-description: off
