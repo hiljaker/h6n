@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-FROM node:24-alpine AS web
+FROM node:26-alpine AS web
 WORKDIR /src/web
 RUN corepack enable && corepack prepare pnpm@10.14.0 --activate
 COPY web/package.json web/pnpm-lock.yaml ./
