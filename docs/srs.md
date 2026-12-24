@@ -66,8 +66,8 @@ This SRS states what h6n must do, with testable acceptance criteria and the veri
 
 #### ESC-04 Acknowledge and resolve cancel pending work
 - **Priority:** Must (v0.1) | **Verification:** API integration
-- **Requirement:** acknowledging (from `open`) and resolving (from `open` or `acked`) run in one transaction that updates status and timestamps, appends an event, writes an audit record, cancels all `pending` escalation jobs for the incident, and cancels all `pending` deliveries. Acknowledging an already-acked incident and resolving an already-resolved incident are idempotent no-ops returning `200` without a new event. Acknowledging a resolved incident returns `409 INCIDENT_RESOLVED`. `suppressed` deliveries are not changed.
-- **Acceptance:** the integration test `TestAckCancelsPendingEscalationAndSecretsEncrypted` shows that a pending second step is cancelled by ack and never fires; ack/resolve return the updated incident. **Gap:** a delivery already in `sending` is not cancelled and will be reclaimed and sent after its lease expires even if the incident is no longer open.
+- **Requirement:** acknowledging (from `open`) and resolving (from `open` or `acked`) run in one transaction that updates status and timestamps, appends an event, writes an audit record, cancels all `pending` escalation jobs for the incident, and cancels all deliveries with `status IN ('pending','sending')`. Cancelled rows are never reclaimed or sent, even after their lease would have expired. Acknowledging an already-acked incident and resolving an already-resolved incident are idempotent no-ops returning `200` without a new event. Acknowledging a resolved incident returns `409 INCIDENT_RESOLVED`. `suppressed`, `sent`, and `failed` deliveries are not changed. A message already accepted by an external provider before the commit can still arrive.
+- **Acceptance:** the integration test `TestAckCancelsPendingEscalationAndSecretsEncrypted` leases a delivery, acknowledges the incident, asserts the leased row becomes `cancelled`, and confirms no further escalation or delivery rows are created after the lease and step time pass; a pending second step is also cancelled and never fires.
 
 #### ESC-05 Targets, missing targets and references
 - **Priority:** Must (v0.1) | **Verification:** API integration
@@ -120,8 +120,8 @@ This SRS states what h6n must do, with testable acceptance criteria and the veri
 
 #### NOT-03 Durable delivery creation and at-least-once behavior
 - **Priority:** Must (v0.1) | **Verification:** API integration, race
-- **Requirement:** firing a step inserts one `notification_deliveries` row per enabled channel with key `inc:<incident>:step:<position>:round:<round>:ch:<channel>` (`UNIQUE (idempotency_key)`, `ON CONFLICT DO NOTHING`). Rows survive restarts. Claiming a delivery sets `status='sending'`, increments `attempts`, and leases it by setting `next_attempt_at = now + 2 minutes`. The due query selects `pending` or `sending` rows with `next_attempt_at <= now`, so a crashed or stalled claim is retried after the lease expires.
-- **Acceptance:** the integration test claims a delivery, verifies a second claim before lease expiry fails, reclaims the same row after 2 minutes with `attempts = 2`, and sends it; a `kill -9` test against a live worker does not exist yet. **Gap:** leasing does not re-check incident status before sending.
+- **Requirement:** firing a step inserts one `notification_deliveries` row per enabled channel with key `inc:<incident>:step:<position>:round:<round>:ch:<channel>` (`UNIQUE (idempotency_key)`, `ON CONFLICT DO NOTHING`). Rows survive restarts. Claiming a delivery sets `status='sending'`, increments `attempts`, and leases it by setting `next_attempt_at = now + 2 minutes`. The due query selects `pending` or `sending` rows with `next_attempt_at <= now`, so a crashed or stalled claim is retried after the lease expires. Before sending, the worker re-checks incident status via `Store.IncidentStatus`; if the incident is not `open`, it marks the leased row `cancelled` with `last_error='incident no longer open'` and does not send. A transient database error during the check leaves the lease to expire and retry. A request already accepted by the provider before an ack can still arrive, and no server idempotency key is sent to webhook receivers.
+- **Acceptance:** the integration test claims a delivery, verifies a second claim before lease expiry fails, reclaims the same row after 2 minutes with `attempts = 2`, and sends it; it also leases a delivery, acks the incident, and asserts the leased row is `cancelled` with no further rows created. A `kill -9` test against a live worker does not exist yet.
 
 #### NOT-04 Retry policy, failure recording and statuses
 - **Priority:** Must (v0.1) | **Verification:** API integration, unit (fake clock)
@@ -278,7 +278,7 @@ This SRS states what h6n must do, with testable acceptance criteria and the veri
 
 #### OPS-04 Prometheus metrics
 - **Priority:** Must (v0.1) | **Verification:** API integration, review
-- **Requirement:** `GET /metrics` (unauthenticated at the app) exposes: `h6n_http_requests_total{method,route,status}`, `h6n_http_request_duration_seconds{method,route}`, `h6n_incidents_triggered_total`, `h6n_notification_deliveries_total{channel_type,result}` (result `sent` or `failed` per attempt), `h6n_escalation_steps_total` (jobs processed, including cancelled and skipped), plus Go and process collectors. Labels exclude incident IDs, emails, tokens, and workspace names. `/metrics`, `/healthz`, and `/readyz` are excluded from access logs.
+- **Requirement:** `GET /metrics` (unauthenticated at the app) exposes: `h6n_http_requests_total{method,route,status}`, `h6n_http_request_duration_seconds{method,route}`, `h6n_incidents_triggered_total`, `h6n_notification_deliveries_total{channel_type,result}` (result `sent`, `failed`, or `canceled` per attempt outcome; `canceled` is a leased delivery stopped by the pre-send incident-status guard), `h6n_escalation_steps_total` (jobs processed, including cancelled and skipped), plus Go and process collectors. Labels exclude incident IDs, emails, tokens, and workspace names. `/metrics`, `/healthz`, and `/readyz` are excluded from access logs.
 - **Acceptance:** metric definitions in `internal/metrics` match this list. **Gap:** no queue-depth, overdue-job, or delivery-latency metrics; restrict `/metrics` at the network or proxy layer.
 
 #### OPS-05 Worker loop, crash recovery and graceful shutdown
@@ -358,7 +358,7 @@ This SRS states what h6n must do, with testable acceptance criteria and the veri
 #### OSS-02 API contract and documentation synchronization
 - **Priority:** Must (v0.1) | **Verification:** review
 - **Requirement:** `api/openapi.yaml` documents `/api/v1` and the ingest endpoints; docs use its names. Differences are recorded in [docs/README.md](README.md). Behavior changes update contract, docs, and `CHANGELOG.md` together. `GET /api/v1/audit-events`, the HTML `/ack/{token}` routes, `/healthz`, `/readyz`, and `/metrics` are implemented outside the current contract.
-- **Acceptance:** reviewer checklist; no OpenAPI validator or docs link check runs in CI yet. **Gap:** `audit-events` should be added to `api/openapi.yaml`.
+- **Acceptance:** CI validates the contract with Redocly (`pnpm --package=@redocly/cli dlx redocly lint api/openapi.yaml`, `make openapi-lint`), passing with 0 errors and 0 warnings; `redocly.yaml` disables only `operation-operationId`, `operation-4xx-response`, and `tag-description`. `web/lib/api-types.gen.ts` is generated from the contract with openapi-typescript (`make web-types`) and typechecks. No Markdown link check runs in CI yet. **Gap:** `audit-events` should be added to `api/openapi.yaml`.
 
 #### OSS-03 Honest documentation and unvalidated claims
 - **Priority:** Must (v0.1) | **Verification:** review
@@ -373,12 +373,12 @@ This SRS states what h6n must do, with testable acceptance criteria and the veri
 #### OSS-05 No secrets or personal data in repository or fixtures
 - **Priority:** Must (v0.1) | **Verification:** automated scan, review
 - **Requirement:** `.env` and variants are ignored; only `.env.example` with placeholders is committed. Tests use fake local servers, synthetic identities (`example.test`, `h6n.local` for demo seed), and runtime-generated tokens. gitleaks runs in CI.
-- **Acceptance:** gitleaks, gosec, and govulncheck were clean at the time of writing; gitleaks had no commits to scan yet and must be re-run after the first commit. Demo seed credentials are documented as local-only.
+- **Acceptance:** gitleaks, gosec, and govulncheck were clean at the time of writing; gitleaks was re-run clean after the first commit (`4fa7742`) and on the working tree after the delivery fixes. Demo seed credentials are documented as local-only.
 
 ## 12. Traceability to releases
 
 | Release | Requirement status |
 | --- | --- |
 | v0.1.0 alpha (implemented, untagged) | SCH-01 to SCH-06; ESC-01 to ESC-05; ING-01 to ING-06; NOT-01 to NOT-07 (maintenance windows API); ACK-01 to ACK-04; INC-01 to INC-06; SEC-01 to SEC-12 (API); OPS-01 to OPS-12; UX-01 to UX-05 (manual verification); OSS-01 to OSS-05. Gaps listed inline and in docs/README.md. |
-| v0.2.0 beta | Close the gaps: leased-delivery race, transactional config apply, importer improvements, DST edge tests, composite FKs or RLS decision, dashboard UIs for maintenance windows/audit/password reset, Playwright + axe, crash/kill harness, clean-host dry run, remaining performance measurements. |
+| v0.2.0 beta | Close the gaps: transactional config apply, importer improvements, DST edge tests, composite FKs or RLS decision, dashboard UIs for maintenance windows/audit/password reset, Playwright + axe, crash/kill harness, clean-host dry run, remaining performance measurements, and a decision on webhook idempotency keys or signatures. |
 | v1.0.0 stable | All Must requirements verified; measured results published; first tagged releases supported. |

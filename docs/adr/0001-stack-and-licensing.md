@@ -121,4 +121,4 @@ Migrations are embedded in the binary and applied automatically by `h6n serve` a
 
 - Extend the measured baseline beyond ingest: escalation skew, delivery throughput and retries, read load, and crash recovery timing. Ingest-only results are in [performance.md](../performance.md) section 3.
 - Validate the JSON config document before considering a Terraform provider (deferred).
-- Close the implementation gaps tracked in [docs/README.md](../README.md) (transactional config apply, leased-delivery cancellation rule, full route RBAC/tenant matrices).
+- Close the implementation gaps tracked in [docs/README.md](../README.md) (transactional config apply, importer improvements, full route RBAC/tenant matrices).

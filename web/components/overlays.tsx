@@ -57,6 +57,23 @@ function useDialogBehavior(open: boolean, onClose: () => void) {
 
     dialogStack.push(dialogId);
 
+    // Mark the rest of the page inert so pointer, keyboard, and assistive
+    // technology focus cannot reach content behind the dialog. A dialog that
+    // opens on top of another one marks the lower overlay inert and restores
+    // it on close; the toast region stays reachable for live announcements.
+    const overlay = panel.closest('.overlay');
+    const inerted: HTMLElement[] = [];
+    if (overlay) {
+      for (const child of Array.from(document.body.children)) {
+        if (child === overlay || !(child instanceof HTMLElement)) continue;
+        if (child.classList.contains('toast-stack')) continue;
+        if (!child.inert) {
+          child.inert = true;
+          inerted.push(child);
+        }
+      }
+    }
+
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
     const getFocusable = (): HTMLElement[] =>
@@ -115,6 +132,7 @@ function useDialogBehavior(open: boolean, onClose: () => void) {
       document.removeEventListener('keydown', handleKeyDown, true);
       const stackIndex = dialogStack.lastIndexOf(dialogId);
       if (stackIndex !== -1) dialogStack.splice(stackIndex, 1);
+      for (const element of inerted) element.inert = false;
       body.style.overflow = previousOverflow;
       if (previous && document.contains(previous)) previous.focus({ preventScroll: true });
     };

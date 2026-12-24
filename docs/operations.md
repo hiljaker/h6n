@@ -326,7 +326,7 @@ Metrics exposed (`internal/metrics/metrics.go`):
 | `h6n_http_requests_total` | counter | `method`, `route`, `status` |
 | `h6n_http_request_duration_seconds` | histogram | `method`, `route` |
 | `h6n_incidents_triggered_total` | counter | none |
-| `h6n_notification_deliveries_total` | counter | `channel_type`, `result` (`sent` or `failed` per attempt) |
+| `h6n_notification_deliveries_total` | counter | `channel_type`, `result` (`sent`, `failed`, or `canceled` per attempt outcome; `canceled` is a leased delivery stopped by the pre-send incident-status guard) |
 | `h6n_escalation_steps_total` | counter | none (every job processed, including cancelled and skipped) |
 
 Plus the standard Go and process collectors. There is no queue-depth or overdue-job gauge. Supplement metrics with database checks:
@@ -466,7 +466,8 @@ SELECT count(*) FROM notification_deliveries WHERE status = 'failed';
 | Telegram test fails `chat not found` or HTTP 403 | Wrong `chat_id`, bot not in the group, or bot blocked from sending | Re-read the group `chat.id` from `getUpdates` and add the bot to the group. |
 | SMTP test fails | Wrong host/port, TLS mode mismatch (587 usually `starttls`, 465 usually `tls`), bad credentials, or relay rejects sender | Verify with the same settings from another client; check `last_error` in the test response. |
 | Slack/Discord/webhook test fails with HTTP 4xx | Webhook URL revoked, wrong channel type, or receiver rejected the payload | Regenerate the URL and update `secret`; check receiver logs. |
-| Duplicate notifications | At-least-once delivery after a crash or lease expiry; a delivery reclaimed after ack/resolve | Expected. Receivers should tolerate repeats; no idempotency key is sent. |
+| Delivery `cancelled` with `last_error` `incident no longer open` | The incident was acknowledged or resolved after the delivery was leased; the worker's pre-send status check cancelled it without sending | Expected. No notification is sent for that row. A request already handed to the provider before the ack can still arrive. |
+| Duplicate notifications | At-least-once delivery after a crash or lease expiry while the incident is still open; a message already accepted by the provider before an ack/resolve can still arrive | Expected. Receivers should tolerate repeats; no server idempotency key or signature is sent to webhook receivers. |
 | Ack page says "Link unavailable" / HTTP 410 | Token expired (7 days) or revoked | Not recoverable; use dashboard/API to act on the incident. |
 | Ack link still shows the resolved incident with `200` | Tokens stay valid until 7-day expiry; `AckInfo.expired` is `false` and status is `resolved` | Expected; Acknowledge returns 409 in the JSON API and Resolve is a no-op. |
 | `/readyz` returns `503` | PostgreSQL unreachable or wrong `DATABASE_URL`; startup migrations failed | Check connectivity/credentials and startup logs; run `h6n migrate` with `MIGRATE_DATABASE_URL`. |

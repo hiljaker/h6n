@@ -111,6 +111,18 @@ func (w *Worker) deliver(ctx context.Context, c store.DeliveryClaim) {
 		result("failed")
 		return
 	}
+	if status, err := w.Store.IncidentStatus(ctx, c.WorkspaceID, c.IncidentID); err != nil || status != "open" {
+		if err == nil {
+			if cerr := w.Store.CancelSendingDelivery(ctx, c.ID, w.Clock.Now()); cerr != nil {
+				log.Warn("cancel delivery failed", "error", cerr)
+			}
+			log.Info("delivery canceled; incident is no longer open", "incident_status", status)
+			result("canceled")
+		} else {
+			log.Warn("could not verify incident status before delivery", "error", err)
+		}
+		return
+	}
 	ackURL := ""
 	if enc, err := w.Store.AckTokenEnc(ctx, c.WorkspaceID, c.IncidentID); err == nil {
 		if token, err := w.Box.Decrypt(enc); err != nil {

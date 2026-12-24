@@ -145,28 +145,33 @@ UPDATE notification_deliveries
 
 Because `sending` rows store their lease expiry in `next_attempt_at`, the same due query reclaims a delivery whose lease expired after a crash or hang. The delivery is then sent outside any transaction with a 15-second context; the dispatcher's HTTP client times out after 10 seconds and SMTP uses a 10-second dial timeout.
 
+**Pre-send incident-status guard.** Immediately before sending, after decrypting the channel secret, the worker calls `Store.IncidentStatus` for the delivery's workspace and incident. If the status is anything other than `open`, it marks the leased row `cancelled` with `last_error = 'incident no longer open'` (`CancelSendingDelivery`), logs `delivery canceled; incident is no longer open`, increments `h6n_notification_deliveries_total{result="canceled"}`, and does not send. If the status lookup fails with a database error, the worker logs a warning and returns without sending; the row stays `sending` until its lease expires, then a later tick reclaims it and repeats the check (and sends only if the incident is still `open`).
+
 Recording the result (`MarkDeliveryResult`):
 
 - **Success:** `status='sent'`, `sent_at=$now`.
 - **Failure:** if `attempts >= max_attempts`, `status='failed'` and a `delivery_failed` incident event is appended (`channel_id`, `step_position`, `attempts`, truncated error); otherwise `status='pending'` with `next_attempt_at = $now + backoff`, where `backoff = min(30s * 2^(attempts-1), 10m)` (attempt 1 -> 30s, 2 -> 60s, 3 -> 120s, and so on, capped at 10 minutes). There is no jitter and no permanent-versus-transient classification: every send error is retried.
 - **Graceful shutdown:** if the worker context is cancelled during a send, the delivery is released (`status='pending'`, `next_attempt_at=$now`, `attempts` decremented) without counting a failure.
 
-**At-least-once.** Once a non-suppressed delivery row commits, it is retried until sent, failed at max attempts, or cancelled while still `pending`. A crash or lease expiry after the provider accepted a request but before `sent` was recorded sends it again. That is the deliberate trade-off: duplicates are preferable to dropped pages. The generic webhook payload carries no server-generated idempotency key or signature, so receivers must tolerate repeats.
+**At-least-once.** Once a non-suppressed delivery row commits, it is retried until sent, failed at max attempts, or cancelled before the provider accepts it (`pending` or `sending`). A request already handed to the provider when an acknowledgement commits cannot be recalled and can still arrive afterwards. A crash or lease expiry after the provider accepted a request but before `sent` was recorded sends it again if the incident is still `open`; if the incident was acknowledged or resolved meanwhile, the pre-send guard cancels the row instead. That is the deliberate trade-off: duplicates are preferable to dropped pages. The generic webhook payload carries no server-generated idempotency key or signature, so receivers must tolerate repeats.
 
 **Idempotency key.** `inc:<incident_id>:step:<step_position>:round:<round>:ch:<channel_id>` is unique and deterministic; retries reuse the row and key. The key is internal (used for `ON CONFLICT DO NOTHING` and lease bookkeeping) and is not included in outbound webhook messages.
 
-**Known gap (leased delivery after ack/resolve).** Claiming does not re-check incident status and there is no re-check before sending. If a delivery is already `sending` when an incident is acknowledged or resolved (or if the worker died and the lease later expires), it is reclaimed and sent after the 2-minute lease even though the incident is closed. Only `pending` deliveries are cancelled. This is gap 2 in [docs/README.md](../README.md) and a v0.2 fix.
+**Residual race (in-flight send at ack).** The cancellation guards close the previous gap where a leased delivery was reclaimed and sent after an acknowledgement or resolution. Two windows remain and cannot be closed with at-least-once delivery over these providers:
+
+- a request already handed to the provider before the ack/resolve commits can still be delivered afterwards;
+- if the provider accepted a request and the worker crashes before recording `sent`, a retry while the incident is still `open` sends it again, and no server idempotency key is sent to webhook receivers.
 
 ### 6. Acknowledge and resolve cancel pending work
 
 `AcknowledgeIncident` and `ResolveIncident` run one transaction with the incident row locked `FOR UPDATE`:
 
-- `open -> acked`: set `status='acked'`, `acknowledged_at`, `acknowledged_by` (`<actor_type>:<actor_id>`), append an `acknowledged` event and an `incident.ack` audit row, set `pending` escalation jobs for the incident to `cancelled`, and set `pending` deliveries to `cancelled`.
+- `open -> acked`: set `status='acked'`, `acknowledged_at`, `acknowledged_by` (`<actor_type>:<actor_id>`), append an `acknowledged` event and an `incident.ack` audit row, set `pending` escalation jobs for the incident to `cancelled`, and set deliveries with `status IN ('pending','sending')` to `cancelled`.
 - `acked` on ack: return the incident unchanged (`200`, no event). `resolved` on ack: `ErrConflict` -> `409 INCIDENT_RESOLVED`.
-- `open|acked -> resolved`: set `status='resolved'`, `resolved_at`, append `resolved` and an audit row, cancel `pending` jobs and `pending` deliveries. `resolved` on resolve is an idempotent no-op (`200`).
-- `suppressed` and `sending` deliveries are untouched.
+- `open|acked -> resolved`: set `status='resolved'`, `resolved_at`, append `resolved` and an audit row, cancel `pending` jobs and deliveries with `status IN ('pending','sending')`. `resolved` on resolve is an idempotent no-op (`200`).
+- `suppressed`, `sent`, and `failed` deliveries are untouched. A delivery already `cancelled` stays cancelled.
 
-After an ack commits, a pending job cannot fire (the firing transaction sees `status <> 'open'` and cancels it) and a pending delivery is never claimed. The in-flight `sending` case is the gap described above.
+After an ack or resolve commits, a pending job cannot fire (the firing transaction sees `status <> 'open'` and cancels it), and a delivery that was `pending` or `sending` has been set to `cancelled`, so it is never claimed, reclaimed after its lease, or sent. A worker that had already claimed a row and is about to send re-checks incident status and cancels it with `incident no longer open` instead of sending. Only a request already in flight to the provider before the commit can still arrive.
 
 ### 7. Crash-point analysis
 
@@ -174,10 +179,13 @@ After an ack commits, a pending job cannot fire (the firing transaction sees `st
 | --- | --- | --- |
 | During firing transaction, before commit | Rolled back; job `pending` and due | Re-claimed and fired once. |
 | After firing commit, before deliveries are claimed | Jobs/deliveries committed | Deliveries claimed and sent; successor fires at `run_at`. |
-| After delivery claim (`sending`), before or during send | Row `sending`, `next_attempt_at = claim + 2m`, `attempts` incremented | Reclaimed after lease expiry and sent; duplicate possible if the earlier send actually succeeded. |
-| After provider accepted, before `sent` commit | Same as above | Sent again (duplicate); nothing lost. |
+| After delivery claim (`sending`), before the send, with incident still `open` and worker crashed | Row `sending`, `next_attempt_at = claim + 2m`, `attempts` incremented | Reclaimed after lease expiry; pre-send status check passes; sent (duplicate possible if an earlier attempt actually reached the provider). |
+| After ack/resolve commit, with a row `pending` or leased (`sending`) | Rows set to `cancelled` by the ack/resolve transaction | Never claimed, reclaimed, or sent. |
+| After ack/resolve commit, worker already claimed the row and is about to send | Row was `sending`; ack sets it `cancelled` | Worker's pre-send status check sees a non-`open` incident and does not send; logs `delivery canceled; incident is no longer open`. |
+| Ack/resolve commits after the worker's pre-send check passed, while the request is in flight | Row is `cancelled` in the database | The provider may still accept and deliver the in-flight request (residual race, at-least-once). |
+| After provider accepted, before `sent` commit, incident still `open` | Row `sending` | Reclaimed after lease; sent again (duplicate); nothing lost. |
+| After provider accepted, before `sent` commit, incident acked/resolved meanwhile | Row `sending` or already `cancelled` | Reclaimed (or skipped if cancelled); pre-send check cancels it; not re-sent. |
 | During ack/resolve transaction, before commit | Rolled back; incident unchanged | Pending work still valid; client may retry. |
-| After ack/resolve commit | Pending jobs/deliveries `cancelled` | Nothing pending fires. A row already `sending` is still reclaimed (gap). |
 | No worker running | Rows remain `pending` | Fires when a worker starts; next-step delays are measured from actual fire time. |
 
 ## Consequences
@@ -192,8 +200,8 @@ After an ack commits, a pending job cannot fire (the firing transaction sees `st
 
 ### Negative and risks
 
-- **Duplicate notifications** are possible after a crash or lease expiry; the webhook carries no idempotency key.
-- **A leased delivery can be sent after ack/resolve** (gap 2).
+- **Duplicate notifications** are possible after a crash or lease expiry while the incident is still open; the webhook carries no idempotency key or signature.
+- **In-flight sends cannot be recalled.** A request already handed to a provider when an ack or resolve commits can still arrive afterwards; this window is narrowed by the cancellation transaction and the pre-send status check, not eliminated.
 - **Escalation follows the live policy**, so editing a policy mid-incident changes what happens next; removing a step produces `escalation_skipped`.
 - **Only the primary on-call entry is paged** for a schedule target; secondary layers exist in `GET /oncall` but are not notified.
 - **Polling latency:** steps and retries resolve at `H6N_WORKER_INTERVAL` (default 2s) granularity plus transaction time. Not yet measured.

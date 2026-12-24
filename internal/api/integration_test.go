@@ -939,10 +939,36 @@ func TestAckCancelsPendingEscalationAndSecretsEncrypted(t *testing.T) {
 	e.processWorker(now)
 	incID := firstIncidentID(t, e, "ack-cancel")
 	detail := decode[store.IncidentDetail](t, e.ownerReq(http.MethodGet, "/api/v1/incidents/"+incID, nil), 200)
-	if len(detail.Deliveries) != 1 {
-		t.Fatalf("deliveries after step 0 = %d, want 1", len(detail.Deliveries))
+	if len(detail.Deliveries) != 1 || detail.Deliveries[0].Status != "pending" {
+		t.Fatalf("deliveries after step 0 = %+v, want one pending", detail.Deliveries)
+	}
+	// Lease the delivery (simulating a worker about to send), then ack the incident.
+	var ours store.DeliveryClaim
+	for i := 0; i < 20; i++ {
+		c, ok, err := e.store.ClaimDueDelivery(e.ctx, now, 2*time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ok {
+			break
+		}
+		if c.IncidentID.String() == incID {
+			ours = c
+			break
+		}
+		_ = e.store.MarkDeliveryResult(e.ctx, c.ID, true, "", now)
+	}
+	if ours.ID.String() == "" {
+		t.Fatal("could not lease this incident's delivery")
 	}
 	decode[store.Incident](t, e.ownerReq(http.MethodPost, "/api/v1/incidents/"+incID+"/ack", nil), 200)
+	var status string
+	if err := e.store.Pool.QueryRow(e.ctx, `SELECT status FROM notification_deliveries WHERE id = $1`, ours.ID).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "cancelled" {
+		t.Fatalf("leased delivery status after ack = %s, want cancelled", status)
+	}
 	later := now.Add(200 * time.Second)
 	for {
 		processed, err := e.store.ProcessNextEscalation(e.ctx, later, 5)

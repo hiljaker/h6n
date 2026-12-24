@@ -372,6 +372,25 @@ func (s *Store) ClaimDueDelivery(ctx context.Context, now time.Time, lease time.
 	return s.deliveryClaim(ctx, id)
 }
 
+// CancelSendingDelivery marks a leased delivery canceled if it has not been
+// finalized yet. It is used when the incident is acked/resolved after claim.
+func (s *Store) CancelSendingDelivery(ctx context.Context, id uuid.UUID, now time.Time) error {
+	_, err := s.Pool.Exec(ctx, `
+		UPDATE notification_deliveries SET status = 'cancelled', last_error = 'incident no longer open', updated_at = $2
+		WHERE id = $1 AND status = 'sending'`, id, now)
+	return err
+}
+
+// IncidentStatus returns the current status of an incident for delivery guards.
+func (s *Store) IncidentStatus(ctx context.Context, ws, id uuid.UUID) (string, error) {
+	var status string
+	err := s.Pool.QueryRow(ctx, `SELECT status FROM incidents WHERE workspace_id = $1 AND id = $2`, ws, id).Scan(&status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return status, err
+}
+
 // ReleaseDelivery returns a leased delivery to pending without counting a
 // delivery failure (used when graceful shutdown interrupts a send).
 func (s *Store) ReleaseDelivery(ctx context.Context, id uuid.UUID, now time.Time) error {

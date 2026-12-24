@@ -287,7 +287,7 @@ func (s *Store) AcknowledgeIncident(ctx context.Context, ws, id uuid.UUID, actor
 		if _, err := tx.Exec(ctx, `UPDATE escalation_jobs SET status = 'cancelled', updated_at = now() WHERE workspace_id = $1 AND incident_id = $2 AND status = 'pending'`, ws, id); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE notification_deliveries SET status = 'cancelled', updated_at = now() WHERE workspace_id = $1 AND incident_id = $2 AND status = 'pending'`, ws, id); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE notification_deliveries SET status = 'cancelled', updated_at = now() WHERE workspace_id = $1 AND incident_id = $2 AND status IN ('pending','sending')`, ws, id); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO incident_events (workspace_id, incident_id, type, data, created_at) VALUES ($1, $2, 'acknowledged', $3, $4)`,
@@ -326,7 +326,7 @@ func (s *Store) ResolveIncident(ctx context.Context, ws, id uuid.UUID, actorType
 		if _, err := tx.Exec(ctx, `UPDATE escalation_jobs SET status = 'cancelled', updated_at = now() WHERE workspace_id = $1 AND incident_id = $2 AND status = 'pending'`, ws, id); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE notification_deliveries SET status = 'cancelled', updated_at = now() WHERE workspace_id = $1 AND incident_id = $2 AND status = 'pending'`, ws, id); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE notification_deliveries SET status = 'cancelled', updated_at = now() WHERE workspace_id = $1 AND incident_id = $2 AND status IN ('pending','sending')`, ws, id); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO incident_events (workspace_id, incident_id, type, data, created_at) VALUES ($1, $2, 'resolved', $3, $4)`,

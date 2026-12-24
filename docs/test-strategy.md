@@ -36,7 +36,7 @@ The integration `TestMain` requires `TEST_DATABASE_URL`; if it is unset the pack
 | `TestWorkerCrashRaceAndSuppression` | Two concurrent `ProcessNextEscalation` calls produce one escalation and one delivery; lease blocks a second claim and reclaims after 2 minutes with `attempts=2`; quiet-hours suppression for `warning` vs `critical`; maintenance window suppresses `critical` |
 | `TestWorkerEndToEndWebhookDeliveryAndAckLink` | Trigger -> worker -> local webhook receiver -> incident detail; acknowledge through the capability link |
 | `TestConfigExportApply` | Config export, apply, re-apply, reference validation errors |
-| `TestAckCancelsPendingEscalationAndSecretsEncrypted` | Ack cancels a pending second step; channel secret is encrypted at rest |
+| `TestAckCancelsPendingEscalationAndSecretsEncrypted` | Ack cancels a pending second step; leases a delivery, acks the incident, asserts the leased row becomes `cancelled`, and confirms no further escalation or delivery rows are created after the lease/step time passes; channel secret is encrypted at rest |
 
 These tests run in CI against a `postgres:16-alpine` service with `TEST_DATABASE_URL` set, using `-race`.
 
@@ -45,12 +45,14 @@ These tests run in CI against a `postgres:16-alpine` service with `TEST_DATABASE
 | Job | Steps | Blocking |
 | --- | --- | --- |
 | Go | `gofmt -l .` check (excluding `web/`), `go vet ./...`, `golangci-lint` v2.15.0, `go test -race ./...`, `go test -tags=integration -count=1 ./...` with PostgreSQL 16, `go build -trimpath -o bin/h6n ./cmd/h6n` | Yes |
-| Web | Node 24, pnpm 10, `pnpm install --frozen-lockfile`, `pnpm exec tsc --noEmit`, `pnpm build`, `test -f out/index.html` | Yes |
+| Web | Node 24, pnpm 10, `pnpm install --frozen-lockfile`, `pnpm exec tsc --noEmit`, `pnpm build`, `test -f out/index.html`, `pnpm --package=@redocly/cli dlx redocly lint api/openapi.yaml` | Yes |
 | Security | `gitleaks` action, `gosec -quiet ./...`, `govulncheck ./...` | Yes |
 
 Release workflow (`on: push: tags: v*`): builds the web export, runs GoReleaser (Linux/Darwin, amd64/arm64 tar.gz, `checksums.txt`, GitHub release with prerelease auto), and builds/pushes `ghcr.io/hiljaker/h6n:<tag>` and `:latest`. No tag has been pushed yet.
 
-Not in CI today: Playwright/axe, OpenAPI validation, Markdown link checks, dependency license inventory, SBOM/artifact signing, load tests, and the crash/kill harness. These are required additions, not existing gates.
+OpenAPI tooling: the lint step runs in the CI web job and is wrapped by `make openapi-lint`; `redocly.yaml` extends `recommended` and disables only `operation-operationId`, `operation-4xx-response`, and `tag-description`. The lint passes with 0 errors and 0 warnings. `make web-types` regenerates `web/lib/api-types.gen.ts` from `api/openapi.yaml` with openapi-typescript; the generated file is in the repository and typechecks as part of `tsc --noEmit`. CI does not regenerate or diff the types file, so run `make web-types` when the contract changes.
+
+Not in CI today: Playwright/axe, Markdown link checks, dependency license inventory, SBOM/artifact signing, load tests, and the crash/kill harness. These are required additions, not existing gates.
 
 ## 5. Required additions
 
@@ -64,14 +66,14 @@ Not in CI today: Playwright/axe, OpenAPI validation, Markdown link checks, depen
 - Retry and final failure: fake provider returning 500 for all attempts; assert backoff instants (30s, 60s, 120s, 240s), `attempts`, final `status='failed'`, and one `delivery_failed` event.
 - Permanent-error behavior (current code retries everything): test that documents current behavior; if v0.2 adds fail-fast classification, test that instead.
 - Suppression boundaries: quiet hours across midnight, `start == end` never active, DST times in the quiet-hours zone, maintenance window start inclusive and end exclusive.
-- **Leased delivery after ack** (gap 2): claim a delivery, ack the incident, advance the clock past the 2-minute lease, run the worker, and record whether the row is sent. Today it is sent; the v0.2 fix must change this test to assert cancellation.
-- Generic webhook payload contract: exact JSON fields, no channel secret, URL host only in error messages.
+- **Leased delivery after ack** (resolved; covered by `TestAckCancelsPendingEscalationAndSecretsEncrypted`): lease a delivery, ack the incident, assert the leased row becomes `cancelled`, advance the clock past the lease and step time, and confirm no further escalation or delivery rows are created. The worker's pre-send status check independently cancels a claimed row when the incident is not `open` (`incident no longer open`). Still worth adding: a test that a transient database error in that status check leaves the lease to expire and retry, and a test for a send already in flight when an ack commits (the provider may still accept it).
+- Generic webhook payload contract: exact JSON fields, no channel secret, URL host only in error messages, and no server idempotency key or signature (receivers must tolerate duplicates).
 
 ### 5.3 Crash, kill, and race harness (`ESC-03`, `OPS-05`)
 
 The current tests simulate a crash by leaving a row in `sending` and advancing the clock. A real harness is still needed:
 
-- Run a worker subprocess, pause it at named points (after job claim/before commit, after firing commit/before delivery claim, after delivery claim/before send, after fake provider accepts/before recording `sent`, during ack), send `SIGKILL`, restart, and assert: every non-acked step eventually fired exactly once (`UNIQUE (incident_id, step_position, round)` and one `escalation` event); at least one delivery attempt for every step/channel; a crash after send produces a second attempt on the same row (duplicate, not lost); ack committed before the kill leaves no `pending` rows.
+- Run a worker subprocess, pause it at named points (after job claim/before commit, after firing commit/before delivery claim, after delivery claim/before send, after fake provider accepts/before recording `sent`, during ack), send `SIGKILL`, restart, and assert: every non-acked step eventually fired exactly once (`UNIQUE (incident_id, step_position, round)` and one `escalation` event); at least one delivery attempt for every step/channel; a crash after send while the incident is still open produces a second attempt on the same row (duplicate, not lost); an ack committed before the kill leaves no `pending` or `sending` rows (they are `cancelled` and never reclaimed).
 - Concurrency: N parallel acks (link, API, ingest) produce one transition and one event; ack vs resolve; graceful shutdown releases an in-flight send without counting an attempt.
 - Run the reduced matrix on every PR and repeated randomized kills nightly once a CI job exists.
 

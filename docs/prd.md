@@ -84,7 +84,7 @@ Loop behavior as implemented (details in [ADR 0002](adr/0002-schedules-and-time.
 - A trigger within 300 seconds after that incident was resolved is absorbed: `last_seen_at` is updated and a `repeated` event with `absorbed: true` is appended. It does not reopen or escalate. After 300 seconds a new incident is created.
 - Escalation fires one step at a time from the service's current policy. A missing step is recorded as `escalation_skipped`. After the step fires, the next step is scheduled at `now + delay_seconds` of that next step. There are no repeats.
 - Acknowledge and resolve are idempotent for their own target state (acking an acked incident returns 200 without a new event; resolving a resolved incident returns 200). Acknowledging a resolved incident returns `409 INCIDENT_RESOLVED`.
-- Ack and resolve cancel `pending` escalation jobs and `pending` deliveries. A delivery already in `sending` can still be sent after a lease expiry (known gap).
+- Ack and resolve cancel `pending` escalation jobs and deliveries in `pending` or `sending` in the same transaction. Before sending a claimed delivery, the worker re-checks that the incident is still `open`; if it is not, the row is marked `cancelled` (`incident no longer open`) and nothing is sent. A message already accepted by an external provider before the ack commits can still arrive, and webhook payloads carry no server idempotency key.
 - Quiet hours suppress (`status='suppressed'`) deliveries for `error`, `warning`, and `info`; `critical` still delivers. An active maintenance window suppresses all deliveries, including `critical`. Suppressed rows are never sent.
 
 ## 4. Release scope
@@ -107,9 +107,9 @@ Goal: one team can install h6n, connect a monitoring source and at least one not
 | Config and import | `GET`/`PUT /api/v1/config`; `h6n import oncall`; `h6n import opsgenie`; preview JSON report by default, `--apply` writes | OPS-11, OPS-12; [ADR 0006](adr/0006-config-and-importers.md) |
 | Ops | `h6n serve` (auto-migrates), `h6n migrate`, `h6n seed --demo`, `h6n version`, `/healthz`, `/readyz`, `/metrics`, Dockerfile, Compose, GoReleaser config and tag-triggered release workflow | OPS-01 to OPS-10 |
 | Frontend | Next.js 16 static export embedded in the binary: Overview, Incidents, On-call, Escalation, Services, Channels, Settings (quiet hours, members, API tokens, config) | UX-01 to UX-06 |
-| Automated tests | Go unit tests; Postgres integration tests; CI for Go lint/vet/golangci-lint/race unit/integration/build, web typecheck/build, gitleaks/gosec/govulncheck | OSS-02, OSS-05 |
+| Automated tests | Go unit tests; Postgres integration tests; CI for Go lint/vet/golangci-lint/race unit/integration/build, web typecheck/build, Redocly OpenAPI lint, gitleaks/gosec/govulncheck | OSS-02, OSS-05 |
 
-Not in v0.1.0 (known gaps): dashboard UI for maintenance windows, audit events, and password reset; Playwright/axe automated suite; transactional config apply; incident-status re-check for leased deliveries; importer support for creating users or preserving rotation member order; user-selectable per-user notification routing.
+Not in v0.1.0 (known gaps): dashboard UI for maintenance windows, audit events, and password reset; Playwright/axe automated suite; transactional config apply; importer support for creating users or preserving rotation member order; user-selectable per-user notification routing.
 
 ### 4.2 v0.2.0 beta
 
@@ -117,7 +117,7 @@ Goal: close the gaps that would hurt real teams and validate with them. Beta is 
 
 | Area | Planned work |
 | --- | --- |
-| Delivery correctness | Re-check incident status before sending a reclaimed delivery and decide whether already-leased deliveries should be cancelled on ack; document whichever rule ships. Make config apply atomic, or document partial apply explicitly in the contract and UI. |
+| Delivery and config correctness | Decide whether generic webhook payloads gain an idempotency key or signature; make config apply atomic, or document partial apply explicitly in the contract and UI. |
 | Dashboard coverage | UI for maintenance windows, audit events, password reset, and (if still desired) a channel secret indicator on config apply. URL-addressable views for incidents are a SHOULD. |
 | Browser tests | Playwright + axe suite running in CI against the embedded build, covering the scenarios in [test-strategy.md](test-strategy.md). |
 | Importer improvements | Populate `unmatched_emails`, show conflicts in preview (requires read-only DB access or an explicit note), preserve rotation member order, report Opsgenie time restrictions, make `--apply` transactional, and create users only if a safe credential handoff exists. |
@@ -186,8 +186,8 @@ Targets are goals for alpha/beta/v1.0. Measured values come only from [performan
 Met or mostly met:
 
 - v0.1 Must requirements implemented; `go test ./...` and `go test -tags=integration ./...` pass; `go test -race ./...` passes in CI configuration.
-- Integration tests cover auth, RBAC, tenant isolation, incident lifecycle, worker delivery to a real local webhook receiver, lease reclaim, suppression, ack cancellation, config export/apply, and encrypted channel secrets.
-- CI runs Go format, vet, golangci-lint, race unit tests, integration tests, build, web typecheck/build, gitleaks, gosec, and govulncheck.
+- Integration tests cover auth, RBAC, tenant isolation, incident lifecycle, worker delivery to a real local webhook receiver, lease reclaim, suppression, ack cancellation of pending escalation and of a leased delivery, config export/apply, and encrypted channel secrets.
+- CI runs Go format, vet, golangci-lint, race unit tests, integration tests, build, web typecheck/build, Redocly OpenAPI lint, gitleaks, gosec, and govulncheck.
 - Docs, migration guides, SECURITY.md, CONTRIBUTING.md, and CHANGELOG.md exist and match the implementation.
 
 Still open before calling the alpha done:
@@ -201,7 +201,7 @@ Still open before calling the alpha done:
 ### v0.2.0 beta
 
 - Alpha criteria green, including browser tests and the clean-host dry run.
-- Config apply and delivery-after-ack semantics are either fixed in code or documented as intended behavior with matching tests.
+- Config apply is made atomic (or partial apply is documented explicitly with matching tests); the question of webhook idempotency keys or signatures is decided and documented.
 - At least 3 alpha teams onboarded; feedback recorded and addressed or listed as limitations.
 - Importers idempotent on repeated `--apply` in tests and at least one real preview.
 - Maintenance windows, audit events, and password reset reachable from the dashboard, or explicitly deferred with reasons.
@@ -239,7 +239,7 @@ Still open before calling the alpha done:
 | Unvalidated demand (H1, H2, H3, H5) | Building for an audience that prefers GoAlert, SaaS, or Slack-only tools | Alpha interviews; track reasons for choosing alternatives; no product-market-fit claims. |
 | Unvalidated usefulness beyond ingest | Only ingest throughput has been measured | Measure escalation timing, delivery, read load, and crash recovery before v1.0; keep claims limited to measured facts. |
 | Workspace-level channels only | Step targets may not reach an individual privately | Confirm with alpha teams; revisit per-user routing after beta if it blocks adoption. |
-| Known delivery race | A reclaimed delivery can send after ack/resolve | Decide and implement the rule in v0.2; document it until then. |
+| In-flight message at ack | A request already handed to a provider before an ack or resolve commits can still arrive; crash-after-send retries can duplicate while the incident is open | Accepted at-least-once behavior; state it in operator and responder docs. Receivers should tolerate duplicates; no server idempotency key is sent to webhook receivers. |
 | Config apply partial writes | A failed apply can leave earlier changes in place | Back up before applying; fix in v0.2. |
 | Single instance and single database are a SPOF | If h6n or PostgreSQL is down, it cannot page | Dead-man's switch guidance in [operations.md](operations.md); h6n is not the only paging path. |
 | Email deliverability | SMTP to the team inbox may land in spam or be delayed | Recommend a second channel; no deliverability guarantee. |
