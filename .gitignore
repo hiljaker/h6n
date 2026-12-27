@@ -16,6 +16,8 @@ go.work.sum
 .env
 .env.*
 !.env.example
+!.env.development.example
+!.env.production.example
 *.pem
 *.key
 

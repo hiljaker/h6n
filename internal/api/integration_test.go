@@ -106,6 +106,7 @@ func newTestEnv(t *testing.T, start time.Time) *testEnv {
 	cfg := config.Config{
 		Env: "test", BaseURL: "http://example.test", SessionSecret: "test-session-secret-012345678901234567890",
 		WorkerInterval: 100 * time.Millisecond, DeliveryMaxAttempt: 5,
+		AllowedOrigins: []string{"https://preview.vercel.test"},
 	}
 	srv := api.New(cfg, baseStore, box, clk, logger, notify.NewDispatcher(logger), metrics.New())
 	ts := httptest.NewServer(srv.Handler())
@@ -276,6 +277,10 @@ func TestAuthRBACAndTenantIsolation(t *testing.T) {
 	// Cross-origin unsafe cookie request must be rejected.
 	if r := e.request(e.client, http.MethodPost, "/api/v1/schedules", map[string]any{"name": "bad", "timezone": "UTC"}, map[string]string{"Origin": "https://evil.example"}); r.status != http.StatusForbidden {
 		t.Fatalf("cross-origin write status = %d, want 403", r.status)
+	}
+	// Origin listed in H6N_ALLOWED_ORIGINS is accepted (for Vercel preview proxies).
+	if r := e.request(e.client, http.MethodPost, "/api/v1/schedules", map[string]any{"name": "preview-" + randSuffix(), "timezone": "UTC"}, map[string]string{"Origin": "https://preview.vercel.test"}); r.status != http.StatusCreated {
+		t.Fatalf("allowed-origin write status = %d, want 201 body=%s", r.status, r.body)
 	}
 
 	// Owner creates responder and viewer members.

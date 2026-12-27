@@ -344,7 +344,14 @@ func (s *Server) bodyLimit(max int64) gin.HandlerFunc {
 }
 
 func (s *Server) originGuard() gin.HandlerFunc {
-	baseOrigin := originOf(s.Cfg.BaseURL)
+	baseOrigin, ok := config.NormalizeOrigin(s.Cfg.BaseURL)
+	if !ok {
+		baseOrigin = strings.TrimRight(s.Cfg.BaseURL, "/")
+	}
+	allowed := make(map[string]bool, len(s.Cfg.AllowedOrigins))
+	for _, origin := range s.Cfg.AllowedOrigins {
+		allowed[origin] = true
+	}
 	return func(c *gin.Context) {
 		switch c.Request.Method {
 		case http.MethodGet, http.MethodHead, http.MethodOptions:
@@ -356,29 +363,25 @@ func (s *Server) originGuard() gin.HandlerFunc {
 			c.Next()
 			return
 		}
+		normalized, ok := config.NormalizeOrigin(origin)
+		if !ok {
+			respondError(c, http.StatusForbidden, "ORIGIN_NOT_ALLOWED", "request origin is not allowed")
+			c.Abort()
+			return
+		}
 		reqOrigin := "http://" + c.Request.Host
 		if c.Request.TLS != nil || strings.HasPrefix(s.Cfg.BaseURL, "https://") {
 			reqOrigin = "https://" + c.Request.Host
 		}
-		if origin != baseOrigin && origin != reqOrigin {
+		reqNorm, reqOK := config.NormalizeOrigin(reqOrigin)
+		matchesRequestHost := reqOK && normalized == reqNorm
+		if normalized != baseOrigin && !matchesRequestHost && !allowed[normalized] {
 			respondError(c, http.StatusForbidden, "ORIGIN_NOT_ALLOWED", "request origin is not allowed")
 			c.Abort()
 			return
 		}
 		c.Next()
 	}
-}
-
-func originOf(raw string) string {
-	raw = strings.TrimRight(raw, "/")
-	if i := strings.Index(raw, "://"); i > 0 {
-		rest := raw[i+3:]
-		if j := strings.Index(rest, "/"); j >= 0 {
-			return raw[:i+3] + rest[:j]
-		}
-		return raw
-	}
-	return raw
 }
 
 func (s *Server) limiterMiddleware(prefix string, perMinute, burst int) gin.HandlerFunc {

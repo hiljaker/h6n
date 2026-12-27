@@ -159,11 +159,22 @@ ops.example.com {
 
 Notes:
 
-- `H6N_BASE_URL` must equal the public origin. The CSRF Origin guard accepts that origin or the request's own host origin; a mismatch (for example using `http://127.0.0.1:8080` when the base URL is `http://localhost:8080`, or a proxy that rewrites `Host`) causes `403 ORIGIN_NOT_ALLOWED` on writes. Ack links also use the base URL.
+- `H6N_BASE_URL` must equal the public origin. The CSRF Origin guard accepts that origin, the request's own host origin, or an origin listed in `H6N_ALLOWED_ORIGINS`; a mismatch (for example using `http://127.0.0.1:8080` when the base URL is `http://localhost:8080`, or a proxy that rewrites `Host`) causes `403 ORIGIN_NOT_ALLOWED` on writes. Ack links also use the base URL.
 - `H6N_TRUST_PROXY=true` makes Gin trust `X-Forwarded-For` from any address. Enable it only when every request reaches h6n through a proxy that overwrites that header; otherwise clients can spoof their IP and evade login and ack rate limits.
 - Do not cache `/api/`, `/ack/`, `/integrations/`, `/v2/`, `/healthz`, `/readyz`, or `/metrics`.
 - Ingest keys for Alertmanager and Uptime Kuma appear in URL paths (`/integrations/.../{key}`). h6n redacts them in its own access log; disable or scrub access logging at the proxy for those paths.
 - h6n does not terminate TLS itself. `H6N_ENV=production` refuses a non-https `H6N_BASE_URL`.
+
+### 3.8 Managed deployment: Vercel (dashboard) + Railway (h6n) + Neon (PostgreSQL)
+
+Templates: [`.env.development.example`](../.env.development.example) for local development and [`.env.production.example`](../.env.production.example) for Railway. Generate real secrets with `openssl rand -hex 32` (`H6N_SESSION_SECRET`), `openssl rand -base64 32` (`H6N_SECRET_KEY`), and `openssl rand -hex 16` (`H6N_BOOTSTRAP_PASSWORD`). The production template uses `change-me` placeholders for `H6N_BASE_URL`, `H6N_SESSION_SECRET`, and `H6N_BOOTSTRAP_PASSWORD`, and startup refuses them while `H6N_ENV=production`.
+
+1. **Neon:** create a project or development branch. Copy the **pooled** connection string (host contains `-pooler`) to `DATABASE_URL` and the **direct** connection string to `MIGRATE_DATABASE_URL`. Neon runs PgBouncer in transaction mode; h6n uses transaction-safe SQL only, and migrations use the direct connection.
+2. **Railway:** create a service from this repository with the Dockerfile builder (root `Dockerfile`), which builds the web export and the Go binary. In Variables (Raw Editor), paste `.env.production.example` and replace every placeholder: set `H6N_BASE_URL` to the final Vercel production origin (`https://`, no trailing slash), keep `H6N_TRUST_PROXY=true`, and use `/readyz` as the healthcheck path. Railway injects `PORT`. On first start h6n runs migrations with `MIGRATE_DATABASE_URL`, then bootstraps the owner and workspace while the database has no users; remove `H6N_BOOTSTRAP_*` after first sign-in and redeploy.
+3. **Vercel:** import the same repository with Root Directory `web` and Framework Preset Next.js. Add the `RAILWAY_BACKEND_URL=https://<railway-public-domain>` environment variable (Production, and Preview if you deploy previews; no trailing slash). [`web/vercel.ts`](../web/vercel.ts) rewrites `/api/:path*` and `/ack/:path*` to Railway and disables CDN caching for them, so the browser stays on the Vercel origin: the session cookie stays same-origin and the CSRF `Origin` check matches `H6N_BASE_URL`, with no CORS. Deploy, then restart Railway with that Vercel production URL as `H6N_BASE_URL` so ack links point at the public dashboard.
+4. **Previews and custom domains:** Vercel preview deployments have their own origins. If preview writes return `403 ORIGIN_NOT_ALLOWED`, add the exact preview origins to `H6N_ALLOWED_ORIGINS` on Railway (comma-separated, no paths). When switching domains, keep the canonical origin in `H6N_BASE_URL` and list old origins in `H6N_ALLOWED_ORIGINS` during cutover. `H6N_ALLOWED_ORIGINS` only widens the CSRF Origin check; it does not add CORS headers.
+5. **Ingest and health:** send PagerDuty, Alertmanager, and Uptime Kuma events directly to the Railway URL, not the Vercel rewrite (only `/api` and `/ack` are proxied). `/healthz`, `/readyz`, and `/metrics` are served by Railway directly; `/metrics` is unauthenticated, so do not expose it on the public internet.
+6. **Local development:** `.env.development.example` works either against local PostgreSQL with `docker compose up --build` or against a Neon development branch through a local `go run ./cmd/h6n serve` (Compose pins `DATABASE_URL` to its own `db` service).
 
 ## 4. Environment variables
 
@@ -186,6 +197,7 @@ Notes:
 | `H6N_INGEST_RATE_PER_MINUTE` | `120` | No | Per ingest source key token bucket (0 to 1,000,000; `0` disables). |
 | `H6N_LOG_LEVEL` | `info` | No | `debug`, `info`, `warn`, `error`. JSON logs go to stdout. |
 | `H6N_TRUST_PROXY` | `false` | No | Exact string `true` trusts `X-Forwarded-For` from any peer for rate limits and logs. |
+| `H6N_ALLOWED_ORIGINS` | unset | No | Comma-separated exact browser origins (`scheme://host[:port]`, no path) accepted by the CSRF Origin check in addition to `H6N_BASE_URL` and the request host. Not a CORS allowlist. Invalid entries fail startup. |
 
 Compose-only variables: `H6N_HTTP_PORT` (host port published for the container, default `8080`), `VERSION` (build arg), and `H6N_SEED_PASSWORD` (optional `seed --demo` password).
 
@@ -445,12 +457,13 @@ SELECT count(*) FROM notification_deliveries WHERE status = 'failed';
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
 | Startup fails: `H6N_BASE_URL must use https:// in production` | `H6N_ENV=production` with an http base URL (common with local Compose) | Terminate TLS at a proxy and set `H6N_BASE_URL=https://...`, or use `H6N_ENV=development` for local evaluation. |
+| Startup fails: `H6N_BASE_URL must not use the .env.production.example placeholder` | `H6N_BASE_URL` still contains `change-me` | Replace the placeholder with the public HTTPS origin. |
 | Startup fails: `H6N_SESSION_SECRET must be at least 32 random characters...` | Secret too short or still contains `change-me` | Generate with `openssl rand -hex 32`. |
 | Startup fails: `H6N_BOOTSTRAP_PASSWORD must be at least 12 characters...` | `H6N_BOOTSTRAP_EMAIL` is set in production with a placeholder or short password | Set a real 12+ character password or unset both bootstrap variables. |
 | Startup fails: `H6N_SECRET_KEY must be base64-encoded 32 bytes` | Key is hex or wrong length | Use `openssl rand -base64 32`. |
 | `h6n` prints usage and exits `2` | Subcommand missing | Use `h6n serve`, `h6n migrate`, `h6n seed --demo`, `h6n import ...`, `h6n version`, or `h6n help`. |
 | Sign-in returns 200 but the next request is `401` | Cookie not stored: production or https base URL over plain HTTP means `Secure` cookie is dropped; or proxy strips cookies | Use HTTPS via the reverse proxy and the matching `H6N_BASE_URL`. |
-| `403 ORIGIN_NOT_ALLOWED` on browser writes | Browser origin differs from `H6N_BASE_URL` and from the request `Host` (for example `127.0.0.1` vs `localhost`, http vs https, proxy rewriting Host) | Use the exact public origin and fix proxy headers. |
+| `403 ORIGIN_NOT_ALLOWED` on browser writes | Browser origin differs from `H6N_BASE_URL` and from the request `Host` (for example `127.0.0.1` vs `localhost`, http vs https, proxy rewriting Host, Vercel preview origin) | Use the exact public origin and fix proxy headers, or add the exact frontend origin to `H6N_ALLOWED_ORIGINS` when a proxy fronts h6n. |
 | `403 FORBIDDEN` | Role lacks permission (viewer/responder/admin boundaries; only owners change owners or create owner tokens) | Use an account with the right role. |
 | `429 RATE_LIMITED` | Login (10/min per IP), capability POST (60/min per IP), or ingest source limit (`H6N_INGEST_RATE_PER_MINUTE`, default 120/min) exceeded | Wait for `Retry-After`; for ingest, raise the env value or rotate/partition sources; check proxy IP handling and `H6N_TRUST_PROXY`. |
 | `/v2/enqueue` returns `400 INVALID_ROUTING_KEY` | Key rotated/deleted or it belongs to an `alertmanager`/`uptime_kuma` source | Create or rotate a `pagerduty` source and use its key as `routing_key`. |

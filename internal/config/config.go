@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -35,6 +36,7 @@ type Config struct {
 	IngestRatePerMin   int
 	LogLevel           slog.Level
 	TrustProxy         bool
+	AllowedOrigins     []string
 }
 
 // Load reads configuration from getenv (defaults to os.Getenv).
@@ -85,6 +87,9 @@ func Load(getenv func(string) string) (Config, error) {
 		if !strings.HasPrefix(cfg.BaseURL, "https://") {
 			return Config{}, errors.New("H6N_BASE_URL must use https:// in production")
 		}
+		if strings.Contains(cfg.BaseURL, "change-me") {
+			return Config{}, errors.New("H6N_BASE_URL must not use the .env.production.example placeholder in production")
+		}
 		if cfg.BootstrapEmail != "" {
 			if len(cfg.BootstrapPassword) < 12 || cfg.BootstrapPassword == "change-me-now" || strings.Contains(cfg.BootstrapPassword, "change-me") {
 				return Config{}, errors.New("H6N_BOOTSTRAP_PASSWORD must be at least 12 characters and must not use the .env.example placeholder in production")
@@ -133,6 +138,19 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 		cfg.IngestRatePerMin = n
 	}
+	if raw := strings.TrimSpace(getenv("H6N_ALLOWED_ORIGINS")); raw != "" {
+		seen := map[string]bool{}
+		for _, part := range strings.Split(raw, ",") {
+			origin, ok := NormalizeOrigin(part)
+			if !ok {
+				return Config{}, fmt.Errorf("H6N_ALLOWED_ORIGINS contains an invalid origin %q (expected scheme://host[:port])", strings.TrimSpace(part))
+			}
+			if !seen[origin] {
+				seen[origin] = true
+				cfg.AllowedOrigins = append(cfg.AllowedOrigins, origin)
+			}
+		}
+	}
 	switch strings.ToLower(envOr(getenv, "H6N_LOG_LEVEL", "info")) {
 	case "debug":
 		cfg.LogLevel = slog.LevelDebug
@@ -146,6 +164,30 @@ func Load(getenv func(string) string) (Config, error) {
 		return Config{}, errors.New("H6N_LOG_LEVEL must be debug, info, warn, or error")
 	}
 	return cfg, nil
+}
+
+// NormalizeOrigin validates a browser origin (scheme://host[:port]) and returns
+// it in the canonical lowercase form used by Origin headers.
+func NormalizeOrigin(raw string) (string, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || len(raw) > 512 {
+		return "", false
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", false
+	}
+	if u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return "", false
+	}
+	if u.Path != "" && u.Path != "/" {
+		return "", false
+	}
+	return scheme + "://" + strings.ToLower(u.Host), true
 }
 
 func envOr(getenv func(string) string, key, fallback string) string {

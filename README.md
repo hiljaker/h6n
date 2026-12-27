@@ -44,7 +44,7 @@ openssl rand -base64 32   # H6N_SECRET_KEY (dedicated encryption key for channel
 
 Set `H6N_BOOTSTRAP_EMAIL`, a 12+ character `H6N_BOOTSTRAP_PASSWORD` without `change-me`, `H6N_WORKSPACE_NAME`, and `H6N_WORKSPACE_SLUG`. For real use set `H6N_ENV=production`, `H6N_BASE_URL` to your HTTPS origin, and put a TLS-terminating reverse proxy in front. Production refuses to start with an `http://` base URL, a placeholder session secret, or a placeholder bootstrap password. Remove the `H6N_BOOTSTRAP_*` variables after first sign-in.
 
-Building without Docker: `make build-full` (runs `make web-build` with pnpm, then `go build`), then `bin/h6n serve`. A binary built without the web export serves the API and ack page but no dashboard. `DATABASE_URL=... bin/h6n seed --demo` creates a populated demo workspace for local evaluation. Full instructions, env vars, systemd, and proxy setup: [docs/operations.md](docs/operations.md).
+Building without Docker: `make build-full` (runs `make web-build` with pnpm, then `go build`), then `bin/h6n serve`. A binary built without the web export serves the API and ack page but no dashboard. `DATABASE_URL=... bin/h6n seed --demo` creates a populated demo workspace for local evaluation. For deployment on Neon (PostgreSQL), Railway (h6n), and Vercel (dashboard), start from `.env.development.example` / `.env.production.example` and follow [docs/operations.md](docs/operations.md) section 3.8. Full instructions, env vars, systemd, and proxy setup: [docs/operations.md](docs/operations.md).
 
 ### What you get in 5 minutes
 

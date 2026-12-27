@@ -52,6 +52,7 @@ func TestLoadRejectsInvalid(t *testing.T) {
 		{"bad secret key", map[string]string{"DATABASE_URL": "postgres://x", "H6N_SECRET_KEY": "c2hvcnQ="}},
 		{"production short session secret", map[string]string{"DATABASE_URL": "postgres://x", "H6N_ENV": "production", "H6N_BASE_URL": "https://h6n.example", "H6N_SESSION_SECRET": "short"}},
 		{"production http base url", map[string]string{"DATABASE_URL": "postgres://x", "H6N_ENV": "production", "H6N_BASE_URL": "http://h6n.example", "H6N_SESSION_SECRET": "01234567890123456789012345678901"}},
+		{"production placeholder base url", map[string]string{"DATABASE_URL": "postgres://x", "H6N_ENV": "production", "H6N_BASE_URL": "https://change-me.vercel.app", "H6N_SESSION_SECRET": "01234567890123456789012345678901"}},
 		{"production placeholder bootstrap password", map[string]string{
 			"DATABASE_URL": "postgres://x", "H6N_ENV": "production", "H6N_BASE_URL": "https://h6n.example",
 			"H6N_SESSION_SECRET": "01234567890123456789012345678901", "H6N_BOOTSTRAP_EMAIL": "owner@example.test", "H6N_BOOTSTRAP_PASSWORD": "change-me-now",
@@ -83,6 +84,7 @@ func TestLoadProductionAndDedicatedKey(t *testing.T) {
 		"H6N_BOOTSTRAP_PASSWORD":     "a-long-bootstrap-password",
 		"H6N_SECRET_KEY":             base64.StdEncoding.EncodeToString(key),
 		"H6N_INGEST_RATE_PER_MINUTE": "0",
+		"H6N_ALLOWED_ORIGINS":        "https://H6N.vercel.app, https://preview.example.test/,https://h6n.vercel.app",
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -95,5 +97,20 @@ func TestLoadProductionAndDedicatedKey(t *testing.T) {
 	}
 	if cfg.WorkerInterval.String() != "2s" {
 		t.Fatalf("worker interval default changed: %v", cfg.WorkerInterval)
+	}
+	if len(cfg.AllowedOrigins) != 2 || cfg.AllowedOrigins[0] != "https://h6n.vercel.app" || cfg.AllowedOrigins[1] != "https://preview.example.test" {
+		t.Fatalf("allowed origins = %#v", cfg.AllowedOrigins)
+	}
+}
+
+func TestAllowedOriginsRejectsInvalid(t *testing.T) {
+	t.Parallel()
+	for _, raw := range []string{"h6n.vercel.app", "https://h6n.vercel.app/path", "ftp://h6n.example", "https://user:pass@h6n.example", "https://", "https://h6n.example?x=1", "https://h6n.example#x"} {
+		t.Run(raw, func(t *testing.T) {
+			t.Parallel()
+			if _, err := Load(envMap(map[string]string{"DATABASE_URL": "postgres://x", "H6N_ALLOWED_ORIGINS": raw})); err == nil {
+				t.Fatalf("accepted invalid origin %q", raw)
+			}
+		})
 	}
 }

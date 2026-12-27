@@ -54,7 +54,7 @@ This documentation describes the implementation in the repository. Where the cod
 | [adr/0006-config-and-importers.md](adr/0006-config-and-importers.md) | `GET`/`PUT /api/v1/config` semantics, why importers are CLI-only, importer behavior and report shape. |
 | [threat-model.md](threat-model.md) | Assets, trust boundaries, STRIDE, controls, residual risks, OWASP Top 10:2025 mapping, security test list. |
 | [test-strategy.md](test-strategy.md) | What exists today (unit, Postgres integration, CI, temporary frontend verification) and what is still required (committed Playwright/axe suite, crash-kill harness, tenant matrices). |
-| [operations.md](operations.md) | Install with Compose or binary, env vars, bootstrap, channels, ingest, monitoring, backup/restore, upgrade, HA, troubleshooting. |
+| [operations.md](operations.md) | Install with Compose, binary, or Vercel + Railway + Neon, env vars, bootstrap, channels, ingest, monitoring, backup/restore, upgrade, HA, troubleshooting. |
 | [migration-oncall.md](migration-oncall.md) | OnCall import behavior, what maps, what is skipped, preview/apply, cutover checklist. |
 | [migration-opsgenie.md](migration-opsgenie.md) | Opsgenie import behavior, April 5, 2027 deadline, preview/apply, cutover checklist. |
 | [performance.md](performance.md) | Measured 2026-12-25 ingest results with environment, and pending methodology for everything else. |
@@ -64,7 +64,7 @@ Repository files: [README.md](../README.md), [CONTRIBUTING.md](../CONTRIBUTING.m
 
 ## Documentation conventions
 
-- **Code is the source of truth.** `api/openapi.yaml`, `migrations/0001_init.up.sql`, `.env.example`, and Go handlers define names and behavior. Docs use those names; when the contract is silent or differs, this page records it. CI lints the contract with Redocly (`make openapi-lint`; `redocly.yaml` disables only `operation-operationId`, `operation-4xx-response`, and `tag-description`), and `web/lib/api-types.gen.ts` is generated from it with openapi-typescript (`make web-types`).
+- **Code is the source of truth.** `api/openapi.yaml`, `migrations/0001_init.up.sql`, `.env.example`, `.env.development.example`, `.env.production.example`, and Go handlers define names and behavior. Docs use those names; when the contract is silent or differs, this page records it. CI lints the contract with Redocly (`make openapi-lint`; `redocly.yaml` disables only `operation-operationId`, `operation-4xx-response`, and `tag-description`), and `web/lib/api-types.gen.ts` is generated from it with openapi-typescript (`make web-types`).
 - **Facts, decisions, hypotheses, and targets are labeled.** Success metrics in the PRD are targets, not results. Product hypotheses in positioning are unvalidated.
 - **Measured numbers need a method and an environment.** Only [performance.md](performance.md) section 3 contains measured numbers, with the hardware and test setup recorded. Nothing else may claim numbers.
 - **Evidence links** in [positioning.md](positioning.md) point to public sources reviewed during desk research in 2025-2026.
